@@ -14,6 +14,7 @@ Like `JSON.stringify`, but handles
 - custom types via replacers, reducers and revivers
 - regular expressions, [if you opt in](#regular-expressions)
 - promises (via `stringifyAsync`)
+- streamed promises (via `unevalStream`)
 
 Try it out [here](https://svelte.dev/repl/138d70def7a748ce9eda736ef1c71239?version=3.49.0).
 
@@ -106,6 +107,47 @@ await data.slow; // { ... }
 A promise goes in and a promise comes out: wherever the value held a promise, the parsed value holds a promise for what it resolved to. `parse` and `unflatten` are still synchronous, and every promise they return has already been fulfilled. The same promise in two places comes back as one promise, a thenable comes back as a native promise, and a value with no promises in it is written exactly as `stringify` writes it.
 
 `stringifyAsync` attaches to each promise as soon as it finds it, so one that rejects while another is still pending is not left unhandled. Promises inside what another promise resolved to are found when that promise settles. It rejects with the first failure it sees, whether that is a promise that rejects or a value that cannot be serialized. Everything that is not behind a promise is read straight away, and what a promise resolved to is read when it settles, so changing the value afterwards has no effect on the output.
+
+### `unevalStream`
+
+`unevalStream` is a streaming version of `uneval`. It synchronously returns a `head` expression that recreates the value with every promise _pending_, and a `tail` of statement blocks that settle those promises as they settle on the server:
+
+```js
+const { head, tail } = devalue.unevalStream({
+  quick: 'data',
+  slow: fetch('/api/slow').then((r) => r.json())
+});
+
+res.write(`<script>window.data = ${head}</script>`);
+for await (const block of tail) res.write(`<script>${block}</script>`);
+```
+
+Evaluate `head` once, then each block once, in order, in the same realm. Concatenating them into a single script also works. A settled value may contain further promises, which later blocks settle.
+
+- every promise is pending in `head`, regardless of timing
+- object identity is preserved across `head` and every block
+- the replacer is called at most once per object for the whole stream
+
+#### Options
+
+| Option    | Description                                                                                                                                                                                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | Session key (returned as `id`). Random by default; pass a stable value when `head` must be byte-identical across runs.                                                                                                |
+| `scope`   | Trusted, assignable expression holding the client session table. Defaults to `globalThis.__d`.                                                                                                                        |
+| `signal`  | An `AbortSignal` that stops the tail. Pending and later `next()` calls reject once with `signal.reason`; if the signal is already aborted, or aborts during the head emission, `unevalStream` throws `signal.reason`. |
+| `onerror` | `(error, value) => void`, called when an outcome can't be serialized. The client promise rejects with a generic `Error`.                                                                                              |
+
+#### Constraints
+
+Don't mutate the input until the tail has finished, and don't mutate the revived value until every block has been evaluated — blocks address existing objects by path.
+
+Only native promises are streamed. Other thenables need a replacer that rebuilds them around a native promise:
+
+```js
+devalue.unevalStream(value, (v, js) => {
+  if (v instanceof MyThenable) return js`new MyThenable(${Promise.resolve(v)})`;
+});
+```
 
 ### `flatten` and `unflatten`
 
