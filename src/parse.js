@@ -81,7 +81,7 @@ export function unflatten(parsed, revivers, options) {
 
 		if (index in hydrated) return hydrated[index];
 
-		if (index >= values.length) {
+		if (!is_valid_array_index(index) || index >= values.length) {
 			invalid();
 		}
 
