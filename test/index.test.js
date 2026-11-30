@@ -1183,6 +1183,46 @@ test('uneval: serializes containers whose text is assembled in several chunks', 
 	expect(uneval(value)).toBe(`{a:1,big:[${list}],b:2,wide:{${wide}},list:[1,[${list}],2]}`);
 });
 
+test('uneval: hoists values first serialized before the single pass stopped', () => {
+	const shared = { s: 1 };
+	expect(uneval({ a: { x: shared }, m: new Map([[1, shared]]) })).toBe(
+		'(function(){let a={};a.s=1;return {a:{x:a},m:new Map([[1,a]])}}())'
+	);
+
+	const long = 'x'.repeat(130);
+	expect(uneval({ a: [long], m: new Map(), b: long })).toBe(
+		`(function(){let a="${long}";return {a:[a],m:new Map([]),b:a}}())`
+	);
+});
+
+test('uneval: calls the replacer once per object', () => {
+	const value = { a: { b: 1 }, c: [new Map(), { d: 1 }], e: new Set([{ f: 1 }]) };
+	/** @type {any[]} */
+	const calls = [];
+	uneval(value, (thing) => {
+		calls.push(thing);
+	});
+
+	expect(calls).toEqual([value, value.a, value.c, value.c[0], value.c[1], value.e, { f: 1 }]);
+	expect(new Set(calls).size).toBe(calls.length);
+});
+
+test('uneval: handles a replacer that changes a container the single pass stopped in', () => {
+	const object = { a: 1, m: new Map(), z: 2 };
+	expect(
+		uneval(object, (thing) => {
+			if (thing instanceof Map) delete (/** @type {any} */ (object).a);
+		})
+	).toBe('{m:new Map([]),z:2}');
+
+	const array = [1, new Map(), 2];
+	expect(
+		uneval(array, (thing) => {
+			if (thing instanceof Map) array.shift();
+		})
+	).toBe('[new Map([]),2]');
+});
+
 describe.each(Object.entries(fixtures))('uneval: %s', (name, tests) => {
 	test.each(tests.map((t) => [t.name, t]))('%s', (_name, t) => {
 		const source = uneval(t.value, t.replacer);

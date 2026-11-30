@@ -243,7 +243,7 @@ export function uneval(value, replacer) {
 					keys.pop();
 				}
 			} else {
-				const object_keys = Object.keys(thing);
+				const object_keys = frames[i].keys;
 				for (let j = start; j < object_keys.length; j += 1) {
 					const key = object_keys[j];
 					if (key === '__proto__') {
@@ -413,16 +413,9 @@ export function uneval(value, replacer) {
 			return source.render(stringify);
 		}
 
+		// reuse the fast pass's text for this, unless something inside it has since been named
 		const id = /** @type {number} */ (visited.get(thing));
-
-		if (id >= 0) {
-			// the fast pass serialized this, or started to
-			const text = texts[id];
-			if (text !== undefined && is_reusable(id, ends[id])) return text;
-
-			const frame = partials?.get(thing);
-			if (frame) return stringify_rest(frame);
-		}
+		if (id >= 0 && texts[id] !== undefined && is_reusable(id, ends[id])) return texts[id];
 
 		const type = get_type(thing);
 
@@ -613,33 +606,6 @@ export function uneval(value, replacer) {
 		}
 	}
 
-	/**
-	 * Finish serializing a container that the fast pass started
-	 * @param {{ thing: any, index: number, partial: string }} frame
-	 */
-	function stringify_rest({ thing, index, partial }) {
-		let result = partial;
-
-		if (Array.isArray(thing)) {
-			for (let i = index; i < thing.length; i += 1) {
-				if (i > index) result += ',';
-				result += stringify(thing[i]);
-			}
-
-			return result + ']';
-		}
-
-		const object_keys = Object.keys(thing);
-
-		for (let i = index; i < object_keys.length; i += 1) {
-			const key = object_keys[i];
-			if (i > index) result += `,${safe_key(key)}:`;
-			result += stringify(thing[key]);
-		}
-
-		return result + '}';
-	}
-
 	// The text the fast pass produced for an object can be reused unless something
 	// inside it has since been given a name, in which case the name belongs there
 	// instead. Ids were handed out in the order things were visited, so the things
@@ -672,19 +638,6 @@ export function uneval(value, replacer) {
 		return named === null || named[end] === named[start];
 	}
 
-	/** @type {Map<any, { thing: any, index: number, partial: string }> | null} */
-	let partials = null;
-
-	for (const frame of frames) {
-		const { thing, partial } = frame;
-		if (partial === undefined) continue;
-		// the fast pass visited everything in `partial` after `thing` and before it stopped
-		if (!is_reusable(/** @type {number} */ (visited.get(thing)), count)) continue;
-		// sparse arrays are serialized differently
-		if (Array.isArray(thing) && valid_array_indices(thing).length !== thing.length) continue;
-		(partials ??= new Map()).set(thing, /** @type {any} */ (frame));
-	}
-
 	const str = stringify(value);
 
 	if (statements.length === 0) {
@@ -694,6 +647,9 @@ export function uneval(value, replacer) {
 	return `(function(){${statements.join(';')};return ${str}}())`;
 }
 
+// Text is flattened once this much of it has accumulated. See `#flatten`
+const CHUNK_LENGTH = 4096;
+
 /**
  * Single-pass serializer for acyclic trees of plain objects, dense arrays, dates,
  * strings, numbers, booleans, `null` and `undefined`. Its output is identical to
@@ -702,9 +658,6 @@ export function uneval(value, replacer) {
  * replacer claims, any other kind of object — leaving behind what the general
  * algorithm needs to carry on from that point.
  */
-// Text is flattened once this much of it has accumulated. See `#flatten`
-const CHUNK_LENGTH = 4096;
-
 class PlainSerializer {
 	/**
 	 * Every object the replacer has been called with, and what it returned. The
@@ -743,9 +696,9 @@ class PlainSerializer {
 	/**
 	 * If the pass stopped, the arrays and objects it was inside at the time, innermost
 	 * first. `index` is the position (in the array, or in `Object.keys`) of the child
-	 * being visited, and `key` is that child's key. `partial`, if present, is the
-	 * container's serialization up to that child
-	 * @type {Array<{ thing: any, index: number, key: string | number, partial?: string }>}
+	 * being visited, and `key` is that child's key. `keys` is an object's keys as the
+	 * pass read them, since a replacer can change the object afterwards
+	 * @type {Array<{ thing: any, index: number, key: string | number, keys?: any }>}
 	 */
 	frames = [];
 
@@ -845,7 +798,7 @@ class PlainSerializer {
 				const text = this.#serialize(element);
 
 				if (!this.#ok) {
-					this.frames.push({ thing, index: i, key: i, partial: result + chunk });
+					this.frames.push({ thing, index: i, key: i });
 					return '';
 				}
 
@@ -886,7 +839,7 @@ class PlainSerializer {
 			const key = keys[i];
 
 			if (key === '__proto__') {
-				this.frames.push({ thing, index: i, key });
+				this.frames.push({ thing, index: i, key, keys });
 				return this.#bail();
 			}
 
@@ -901,7 +854,7 @@ class PlainSerializer {
 			const text = this.#serialize(thing[key]);
 
 			if (!this.#ok) {
-				this.frames.push({ thing, index: i, key, partial: result + chunk });
+				this.frames.push({ thing, index: i, key, keys });
 				return '';
 			}
 
