@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'vitest';
-import { parse, stringify, uneval } from '../src/index.js';
+import { parse, sparseArrayReplacer, stringify, uneval } from '../src/index.js';
 
 describe('uneval: repeated primitives', () => {
 	describe.each([
@@ -78,7 +78,7 @@ describe('uneval: repeated primitives', () => {
 			});
 			value.self = value;
 
-			const result = (0, eval)(uneval(value));
+			const result = (0, eval)(uneval(value, sparseArrayReplacer));
 			assert.strictEqual(Object.getPrototypeOf(result), null);
 			assert.strictEqual(result.self, result);
 			assert.strictEqual(result.primitive, primitive);

@@ -97,16 +97,6 @@ export function is_buffer(thing) {
 	return typeof Buffer !== 'undefined' && Buffer.isBuffer(thing);
 }
 
-/**
- * Emit an array whose storage is not proportional to its declared length.
- * Touching and deleting the largest valid index forces dictionary elements
- * before setting the length; assigning .length on [] can still eagerly allocate.
- * @param {number} length
- */
-export function stringify_sparse_array(length) {
-	return `(function(a){a[${MAX_ARRAY_INDEX}]=0;delete a[${MAX_ARRAY_INDEX}];a.length=${length};return a}([]))`;
-}
-
 /** Returns the compact JavaScript identifier at `index`. @param {number} index */
 export function get_name(index) {
 	let name = '';
@@ -227,23 +217,6 @@ export function valid_array_indices(array) {
 	const keys = Object.keys(array);
 	keys.length = array_index_cut(keys);
 	return keys;
-}
-
-/**
- * Given the own enumerable string keys of an array-like value, in property
- * order, returns the leading run of them that are valid array indices.
- *
- * This is the filtering half of the `indicesOf` stringify operation,
- * exposed so that custom operations — which typically already have the keys
- * in hand, e.g. from a foreign runtime — don't have to reimplement it.
- *
- * Does not modify `keys`.
- *
- * @param {readonly string[]} keys
- * @returns {string[]}
- */
-export function filter_array_indices(keys) {
-	return keys.slice(0, array_index_cut(keys));
 }
 
 /**

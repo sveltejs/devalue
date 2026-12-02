@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { parse, stringify, stringifyAsync, unflatten } from '../src/index.js';
+import {
+	parse,
+	stringify,
+	stringifyAsync,
+	unflatten,
+	unsafeReducers,
+	unsafeRevivers
+} from '../src/index.js';
 import { get_type } from '../src/utils.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
@@ -24,8 +31,9 @@ class Vec {
 		this.y = y;
 	}
 }
-const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y] };
-const revivers = { Vec: ([x, y]) => new Vec(x, y) };
+// regular expressions and sparse arrays are generated too, so their helpers are tested here
+const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y], ...unsafeReducers };
+const revivers = { Vec: ([x, y]) => new Vec(x, y), ...unsafeRevivers };
 
 const long = (s) => s.padEnd(40, '-');
 const strings = [
@@ -532,7 +540,6 @@ describe('randomised round trips', () => {
 			'"$R5"',
 			'"$R999"',
 			'"$u"',
-			'"$h"',
 			'"$N"',
 			'"$D5"',
 			'"$n7"',
@@ -542,9 +549,9 @@ describe('randomised round trips', () => {
 			'"$:Object"',
 			'"$:null"',
 			'"$:Uint8Array"',
-			'"$S"',
+			'"$:SparseArray"',
 			'"$BAAAA"',
-			'"$Xg/a"',
+			'"$:RegExp"',
 			'"__proto__"',
 			'[',
 			']',

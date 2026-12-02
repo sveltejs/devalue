@@ -5,7 +5,6 @@ Like `JSON.stringify`, but handles
 - cyclical references (`obj.self = obj`)
 - repeated references (`[value, value]`)
 - `undefined`, `Infinity`, `NaN`, `-0`
-- regular expressions
 - dates
 - `Map` and `Set`
 - `BigInt`
@@ -13,6 +12,7 @@ Like `JSON.stringify`, but handles
 - `URL` and `URLSearchParams`
 - `Temporal`
 - custom types via replacers, reducers and revivers
+- regular expressions and sparse arrays, [if you opt in](#regular-expressions-and-sparse-arrays)
 - promises (via `stringifyAsync`)
 
 Try it out [here](https://svelte.dev/repl/138d70def7a748ce9eda736ef1c71239?version=3.49.0).
@@ -83,7 +83,7 @@ const serialized = devalue.stringify(data, undefined, { references: false });
 const value = devalue.parse(serialized, undefined, { references: false });
 ```
 
-The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. The declared length of a sparse array is not covered either.
+The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. `sparseArrayReviver` is one of those: the length of the array it returns is read from the payload.
 
 ### `stringifyAsync`
 
@@ -190,7 +190,6 @@ A reviver named after a built-in type takes it over, and is given what that type
 | `null` (null-prototype objects)          | a plain object with the same properties                                        |
 | `Uint8Array`, `DataView` and other views | the `ArrayBuffer`, or `[buffer, byteOffset, length]` for a view of part of one |
 | `Date`                                   | the time in milliseconds, or `NaN` for an invalid date                         |
-| `RegExp`                                 | `[source, flags]`                                                              |
 | `URL`, `URLSearchParams`, `BigInt`       | the text or the digits                                                         |
 | `ArrayBuffer`                            | the base64 text                                                                |
 
@@ -207,6 +206,26 @@ devalue.uneval(vector, (value, js) => {
 The replacer must return a source created with the supplied `js` tag, or `undefined`, `null` or `false` to serialize the value normally. Each value "hole" is recursively serialized. Identifier-like words in the literal template strings (including nested templates) are reserved, so generated variables cannot shadow your constructors, helpers or local bindings.
 
 Note that any variables referenced in the resulting JavaScript (like `Vector` in the example above) must be in scope when it runs.
+
+### Regular expressions and sparse arrays
+
+Regular expressions and sparse arrays (arrays with holes) are not supported by default: `uneval`, `stringify` and `stringifyAsync` throw on them. They have repeatedly been a source of security problems, and they are rare in application data. If you need them, devalue exports helpers that add them back as custom types:
+
+```js
+const source = devalue.uneval(value, devalue.unsafeReplacer);
+
+const stringified = devalue.stringify(value, devalue.unsafeReducers);
+const value = devalue.parse(stringified, devalue.unsafeRevivers);
+```
+
+Each is also exported on its own, as `regexpReplacer`, `regexpReducer`, `regexpReviver`, `sparseArrayReplacer`, `sparseArrayReducer` and `sparseArrayReviver`. The reducers and revivers go under the names `RegExp` and `SparseArray`:
+
+```js
+const stringified = devalue.stringify(value, { RegExp: devalue.regexpReducer });
+const value = devalue.parse(stringified, { RegExp: devalue.regexpReviver });
+```
+
+Only opt in if the code receiving these values can handle them safely. In particular, don't run a regular expression from an untrusted source against a string from an untrusted source. `sparseArrayReviver` is two-stage, so a sparse array can contain itself, but `sparseArrayReplacer` can't write one that does.
 
 ## Custom operations
 
@@ -245,12 +264,6 @@ const stringified = devalue.stringify(rootHandle, undefined, {
     // ... see StringifyOperations for the full interface
   }
 });
-```
-
-Some operations have a non-obvious contract that is easy to get subtly wrong. Where the work is not specific to your values, devalue exports the pieces so you don't have to reimplement them — `filterArrayIndices` does the array-index filtering that `indicesOf` needs, given keys you already have:
-
-```js
-indicesOf: (handle) => devalue.filterArrayIndices(handle.ownEnumerableStringKeys());
 ```
 
 Reducers compose with custom operations: they receive the raw value/handle, and whatever they return is serialized through the same operations.

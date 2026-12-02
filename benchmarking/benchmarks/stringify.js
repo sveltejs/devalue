@@ -1,4 +1,4 @@
-import { stringify } from '../../src/index.js';
+import { sparseArrayReducer, stringify } from '../../src/index.js';
 import { records } from '../records.js';
 import { reducers, shared_records, shared_vectors, vectors } from '../shapes.js';
 import { fastest_test } from '../utils.js';
@@ -67,5 +67,5 @@ export default [
 	benchmark('repeated long strings', Array(1000).fill('x'.repeat(256)), 200),
 	benchmark('2000 custom values', vectors, 50, reducers),
 	benchmark('2000 refs, 200 custom values', shared_vectors, 50, reducers),
-	benchmark('sparse array', sparse, 20000)
+	benchmark('sparse array', sparse, 20000, { SparseArray: sparseArrayReducer })
 ];

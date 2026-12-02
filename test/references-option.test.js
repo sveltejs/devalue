@@ -35,7 +35,6 @@ describe('stringify with references: false', () => {
 	test('round-trips built-in types', () => {
 		const value = {
 			date: new Date(0),
-			regexp: /ab+c/gi,
 			set: new Set([1, 'a']),
 			map: new Map([[{ k: 1 }, [1, 2]]]),
 			big: 1n,

@@ -19,15 +19,14 @@ describe.each([
 	{ name: 'stringifyAsync', fn: stringifyAsync },
 	{ name: 'uneval', fn: uneval }
 ])('$name error paths', ({ fn }) => {
-	test('reports sparse array indices and quoted keys', async () => {
+	test('reports array indices and quoted keys', async () => {
 		const invalid = () => {};
-		const array = [];
-		array[1000000] = { 0: { 'odd.key': invalid } };
+		const array = [1, 2, { 0: { 'odd.key': invalid } }];
 		const root = { array };
 
 		const error = await capture(fn, root);
 		expect(error).toBeInstanceOf(DevalueError);
-		expect(error.path).toBe('.array[1000000]["0"]["odd.key"]');
+		expect(error.path).toBe('.array[2]["0"]["odd.key"]');
 		expect(error.value).toBe(invalid);
 		expect(error.root).toBe(root);
 	});
@@ -66,10 +65,6 @@ describe.each([
 ])('stringifyAsync error paths after a promise, $name', ({ options }) => {
 	const invalid = () => {};
 
-	const sparse = [];
-	sparse[5] = Promise.resolve(1);
-	sparse[9] = invalid;
-
 	test.each([
 		{
 			name: 'a later key',
@@ -85,7 +80,6 @@ describe.each([
 			]),
 			path: '.get("b").get(...)'
 		},
-		{ name: 'a later index of a sparse array', value: sparse, path: '[9]' },
 		{
 			name: 'inside what the promise resolved to',
 			value: { a: Promise.resolve({ x: [Promise.resolve(1), invalid] }), b: 1 },
