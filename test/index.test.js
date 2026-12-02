@@ -1990,8 +1990,7 @@ const invalid = [
 	{
 		name: 'TypedArray self-reference',
 		json: '["$G",["$:Uint8Array","$R0"]]',
-		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
-		error: TypeError
+		message: 'Invalid circular reference'
 	},
 	{
 		name: 'unknown type',
@@ -2023,6 +2022,16 @@ const invalid = [
 		name: 'mutual custom reviver reference',
 		json: '["$G",["$:Custom",["$:Custom","$R0"]]]',
 		revivers: { Custom: (v) => v },
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'boxed primitive that contains itself',
+		json: '["$G",["$:Object","$R0"]]',
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'part of a buffer that is the view itself',
+		json: '["$G",["$:Uint8Array",["$R1",0,1]]]',
 		message: 'Invalid circular reference'
 	},
 	{

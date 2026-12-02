@@ -8,6 +8,12 @@ import { is_valid_array_index, is_valid_array_len } from './utils.js';
 const PROTO = 'Cannot parse an object with a `__proto__` property';
 const REPEATED = 'Cannot parse a repeated reference when `references` is `false`';
 
+// holds the number of a value that is still being read, such as a custom value
+// whose reviver hasn't returned yet. a reference to it is a cycle with nothing
+// to refer to yet, which is an error. a two-stage reviver puts its value in
+// the slot before its payload is read, so it never leaves this there
+const PENDING = {};
+
 /** @returns {never} */
 function invalid() {
 	throw new Error('Invalid input');
@@ -92,13 +98,6 @@ function revive(payload, revivers, options, copy) {
 	// null if the root isn't wrapped, since it then has no references
 	/** @type {any[] | null} */
 	let values = null;
-
-	// the numbers of custom values such as ["$:Vector", ...] whose reviver
-	// hasn't run yet, because their payload is still being read. a reference
-	// to one of these is a cycle through a custom type, which is an error
-	// unless the reviver is a two-stage one
-	/** @type {Set<number> | null} */
-	let unrevived = null;
 
 	// A value with promises in it is ["$A", root, id, result, id, result, ...].
 	// The root and each result are roots of their own, and each numbers its
@@ -216,12 +215,10 @@ function revive(payload, revivers, options, copy) {
 
 		if (values === null || n >= values.length) invalid();
 
-		// a custom value that refers to itself from inside its own payload. its
-		// reviver hasn't run, so there is nothing to refer to. a two-stage
-		// reviver creates the value first, so it never gets here
-		if (unrevived?.has(n)) throw new Error('Invalid circular reference');
+		const value = values[n];
+		if (value === PENDING) throw new Error('Invalid circular reference');
 
-		return values[n];
+		return value;
 	}
 
 	/** @param {number} id */
@@ -513,12 +510,8 @@ function revive(payload, revivers, options, copy) {
 
 			if (values === null) return reviver(build(v[1]));
 
-			const n = values.push(undefined) - 1;
-			(unrevived ??= new Set()).add(n);
-
+			const n = values.push(PENDING) - 1;
 			const value = reviver(build(v[1]));
-
-			unrevived.delete(n);
 			values[n] = value;
 
 			return value;
@@ -560,7 +553,7 @@ function revive(payload, revivers, options, copy) {
 				if (v.length !== 2) invalid();
 
 				// the box is numbered before the primitive inside it
-				const n = values === null ? -1 : values.push(undefined) - 1;
+				const n = values === null ? -1 : values.push(PENDING) - 1;
 				const boxed = ops.box(build(v[1]));
 				if (values !== null) values[n] = boxed;
 
@@ -595,8 +588,8 @@ function revive(payload, revivers, options, copy) {
 
 			// the view is numbered before its buffer, and so is the array
 			// holding the buffer. here the view and that array are one value
-			const n = values === null ? -1 : values.push(undefined) - 1;
-			if (part && values !== null) values.push(undefined);
+			const n = values === null ? -1 : values.push(PENDING) - 1;
+			if (part && values !== null) values.push(PENDING);
 
 			const view = ops.fromViewInfo(
 				/** @type {import('./types.js').ViewTag} */ (name),
@@ -631,7 +624,6 @@ function revive(payload, revivers, options, copy) {
 		}
 
 		values = graph ? [] : null;
-		unrevived = null;
 
 		const result = build(raw);
 
