@@ -222,9 +222,7 @@ export function uneval(value, replacer) {
 	if (frames.length === 0) {
 		walk(value);
 	} else {
-		// `frames` holds the containers the fast pass was inside when it stopped,
-		// innermost first. Everything before the position recorded in each has
-		// been visited, so only the rest needs to be walked.
+		// walk what the fast pass didn't reach in each container it stopped inside
 		for (let i = frames.length - 1; i >= 0; i -= 1) keys.push(frames[i].key);
 
 		for (let i = 0; i < frames.length; i += 1) {
@@ -279,7 +277,6 @@ export function uneval(value, replacer) {
 		}
 	}
 
-	// Tracks declarations during serialization.
 	const seen = new Set();
 	const inlining = custom.size > 0 ? new Set() : null;
 
@@ -413,7 +410,6 @@ export function uneval(value, replacer) {
 			return source.render(stringify);
 		}
 
-		// reuse the fast pass's text for this, unless something inside it has since been named
 		const id = /** @type {number} */ (visited.get(thing));
 		if (id >= 0 && texts[id] !== undefined && is_reusable(id, ends[id])) return texts[id];
 
@@ -606,16 +602,10 @@ export function uneval(value, replacer) {
 		}
 	}
 
-	// The text the fast pass produced for an object can be reused unless something
-	// inside it has since been given a name, in which case the name belongs there
-	// instead. Ids were handed out in the order things were visited, so the things
-	// inside an object are the ones with ids between its own and its `end`.
+	// Things inside an object have ids between its own and its `end`, so its text is reusable
+	// if none of them has been named since. `named[id]` counts named things with smaller ids
 	const { texts, ends, count } = plain;
-
-	/**
-	 * `named[id]` is the number of named things with an id less than `id`
-	 * @type {Uint32Array | null}
-	 */
+	/** @type {Uint32Array | null} */
 	let named = null;
 
 	if (names.size > 0 && count > 0) {
@@ -630,7 +620,6 @@ export function uneval(value, replacer) {
 	}
 
 	/**
-	 * Whether nothing with an id from `start` up to (but not including) `end` has a name
 	 * @param {number} start
 	 * @param {number} end
 	 */
@@ -651,67 +640,38 @@ export function uneval(value, replacer) {
 const CHUNK_LENGTH = 4096;
 
 /**
- * Single-pass serializer for acyclic trees of plain objects, dense arrays, dates,
- * strings, numbers, booleans, `null` and `undefined`. Its output is identical to
- * that of the general algorithm. `serialize` returns `null` as soon as it meets
- * anything else — a repeated reference, a repeated long string, a value the
- * replacer claims, any other kind of object — leaving behind what the general
- * algorithm needs to carry on from that point.
+ * Serializes acyclic trees of plain objects, dense arrays, dates and primitives in one pass.
+ * `serialize` returns `null` at anything else, leaving what the general algorithm needs to resume
  */
 class PlainSerializer {
-	/**
-	 * Every object the replacer has been called with, and what it returned. The
-	 * general algorithm reads from this rather than calling the replacer a second time
-	 * @type {Map<any, any>}
-	 */
+	/** @type {Map<any, any>} What the replacer returned for each object, so it's never called twice */
 	replaced = new Map();
 
-	/**
-	 * Every object and long string visited so far, numbered in the order they were visited
-	 * @type {Map<any, number>}
-	 */
+	/** @type {Map<any, number>} Each object and long string visited, numbered in visiting order */
 	ids = new Map();
 
-	/** The number of ids handed out */
 	count = 0;
 
-	/**
-	 * The serialization of each array and plain object that was visited in full, by id
-	 * @type {string[]}
-	 */
+	/** @type {string[]} The text of each array and object visited in full, by id */
 	texts = [];
 
-	/**
-	 * For each of those, the value `count` had once its contents had been visited
-	 * @type {number[]}
-	 */
+	/** @type {number[]} For each of those, `count` once its contents had been visited */
 	ends = [];
 
-	/**
-	 * Every long string visited so far
-	 * @type {string[]}
-	 */
+	/** @type {string[]} */
 	long_strings = [];
 
 	/**
-	 * If the pass stopped, the arrays and objects it was inside at the time, innermost
-	 * first. `index` is the position (in the array, or in `Object.keys`) of the child
-	 * being visited, and `key` is that child's key. `keys` is an object's keys as the
-	 * pass read them, since a replacer can change the object afterwards
+	 * The containers the pass stopped inside, innermost first, with the index and key of the
+	 * child it was on, and an object's keys as read (a replacer may change them later)
 	 * @type {Array<{ thing: any, index: number, key: string | number, keys?: any }>}
 	 */
 	frames = [];
 
-	/**
-	 * `key:` for each key seen so far, as it is written at the start of an object
-	 * @type {Map<string, string>}
-	 */
+	/** @type {Map<string, string>} `key:` as written at the start of an object */
 	#first_keys = new Map();
 
-	/**
-	 * `,key:` for each key seen so far, as it is written anywhere else
-	 * @type {Map<string, string>}
-	 */
+	/** @type {Map<string, string>} `,key:` as written anywhere else */
 	#keys = new Map();
 
 	#replacer;
@@ -725,19 +685,13 @@ class PlainSerializer {
 		this.#replacer = replacer;
 	}
 
-	/**
-	 * @param {any} value
-	 * @returns {string | null}
-	 */
+	/** @param {any} value @returns {string | null} */
 	serialize(value) {
 		const result = this.#serialize(value);
 		return this.#ok ? result : null;
 	}
 
-	/**
-	 * @param {any} thing
-	 * @returns {string}
-	 */
+	/** @param {any} thing @returns {string} */
 	#serialize(thing) {
 		const ids = this.ids;
 
@@ -877,11 +831,8 @@ class PlainSerializer {
 	}
 
 	/**
-	 * Appending to a string doesn't copy it: engines record that the result is one
-	 * string followed by another, so text built from many small pieces is a deep
-	 * tree of fragments, every one of which stays alive (and gets moved around by
-	 * the garbage collector) until something reads the text. Reading a character
-	 * makes the engine copy the pieces into a single string and drop the tree.
+	 * Text appended piece by piece is a tree of fragments that the garbage collector keeps
+	 * moving until something reads it. Reading a character flattens it into one string
 	 * @param {string} text
 	 */
 	#flatten(text) {
@@ -890,10 +841,7 @@ class PlainSerializer {
 		return text;
 	}
 
-	/**
-	 * Stop at an object that the general algorithm needs to visit from scratch
-	 * @param {any} thing
-	 */
+	/** Stop at an object the general algorithm must visit from scratch @param {any} thing */
 	#bail_at(thing) {
 		this.ids.delete(thing);
 		return this.#bail();
