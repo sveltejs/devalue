@@ -241,93 +241,62 @@ stringify([new Custom(), new Map([[1, 2]])], { Map: (v) => v instanceof Custom &
 
 A reviver is only ever given values of its own custom type. A reviver named `Map` gets the payload of `["$:Map", ...]`, and a real Map is still read as a Map.
 
-## Regular expressions and sparse arrays
+## Regular expressions
 
-By default the format has no way to write a regular expression or a sparse array. Both are rare in application data, and both can surprise the code that receives them:
+By default the format has no way to write a regular expression. They are rare in application data, and a regular expression is code, not data. Some patterns take exponential time on the right input. `/(a+)+$/` tested against 32 `a`s followed by a `b` runs for minutes, and each extra `a` doubles the time. A payload that delivers a pattern, if the receiver runs it on input someone else controls, lets that someone tie up the process.
 
-- **A regular expression is code, not data.** Some patterns take exponential time on the right input. `/(a+)+$/` tested against 32 `a`s followed by a `b` runs for minutes, and each extra `a` doubles the time. A payload that delivers a pattern, if the receiver runs it on input someone else controls, lets that someone tie up the process.
-- **A sparse array is an array with holes:** slots that have never been set, as in `[1, , 3]`. Holes behave differently from `undefined`. `forEach` and `map` skip them, `in` says they aren't there, and `JSON.stringify` writes them as `null`. Its length is just a number, so a tiny payload can describe an array with a length of four billion. Ordinary code that loops up to `length` or copies the array then does billions of steps. Reading one also means setting elements by index, and readers that didn't check those indices have let a payload set `__proto__` and replace an array's prototype.
-
-So they are left out unless you ask for them. Without them, the writers (`stringify`, `stringifyAsync` and `uneval`) throw:
+So without help, the writers (`stringify`, `stringifyAsync` and `uneval`) throw:
 
 ```js
 stringify(/ab+c/gi); // throws DevalueError: Cannot stringify a RegExp
-stringify([1, , 3]); // throws DevalueError: Cannot stringify a sparse array
 ```
 
 ### Opting in
 
 > [!WARNING]
-> You should almost never pass these revivers to `parse` or `unflatten` when the payload comes from a source you don't trust, such as a request body. The revivers guard against the worst attacks, but they can't make the result safe for the code that uses it: a regular expression from an attacker can still tie up your process when you run it, and a sparse array can still claim a length of billions. Use them for data you produced yourself, such as a server sending values to its own client.
+> You should almost never pass `regexpReviver` to `parse` or `unflatten` when the payload comes from a source you don't trust, such as a request body. A regular expression from an attacker can still tie up your process when you run it. Use it for data you produced yourself, such as a server sending values to its own client.
 
-devalue exports a reducer and a reviver for each type. They write the type as an ordinary custom type, so the format itself stays the same:
+devalue exports a reducer and a reviver that write a RegExp as an ordinary custom type, so the format itself stays the same:
 
-| Type         | Tagged array                                            | Reducer              | Reviver              |
-| ------------ | ------------------------------------------------------- | -------------------- | -------------------- |
-| RegExp       | `["$:RegExp", [source, flags]]`                         | `regexpReducer`      | `regexpReviver`      |
-| sparse array | `["$:SparseArray", [length, start, [value, ...], ...]]` | `sparseArrayReducer` | `sparseArrayReviver` |
+| Type   | Tagged array                    | Reducer         | Reviver         |
+| ------ | ------------------------------- | --------------- | --------------- |
+| RegExp | `["$:RegExp", [source, flags]]` | `regexpReducer` | `regexpReviver` |
 
-`unsafeReducers` and `unsafeRevivers` hold both, under the names `RegExp` and `SparseArray`. For `uneval` there are `regexpReplacer`, `sparseArrayReplacer` and `unsafeReplacer`.
-
-```js
-import { stringify, parse, unsafeReducers, unsafeRevivers, regexpReducer } from 'devalue';
-
-stringify(/ab+c/gi, unsafeReducers); // ["$:RegExp",["ab+c","gi"]]
-parse('["$:RegExp",["ab+c","gi"]]', unsafeRevivers); // /ab+c/gi
-
-// or just one of them
-stringify([/x/g], { RegExp: regexpReducer }); // [["$:RegExp",["x","g"]]]
-```
-
-A reader without these revivers sees an ordinary custom type it doesn't know, and throws `Unknown type RegExp` or `Unknown type SparseArray`.
-
-Because they are custom types, they are numbered like any other custom value. The value takes one number, and its payload array takes the next. So here 1 is the RegExp and 2 is its payload:
+For `uneval` there is `regexpReplacer`.
 
 ```js
-const rx = /ab+c/gi;
-stringify([rx, rx], unsafeReducers); // [["$:RegExp",["ab+c","gi"]],"$R1"]
-```
+import { stringify, parse, regexpReducer, regexpReviver } from 'devalue';
 
-### `$:RegExp`
+stringify(/ab+c/gi, { RegExp: regexpReducer }); // ["$:RegExp",["ab+c","gi"]]
+parse('["$:RegExp",["ab+c","gi"]]', { RegExp: regexpReviver }); // /ab+c/gi
+```
 
 The payload is `[source, flags]`, which the reviver passes to `new RegExp(source, flags)`. A RegExp with no flags has `""` as its flags:
 
 ```js
-stringify(/a\/b/, unsafeReducers); // ["$:RegExp",["a\\/b",""]]
+stringify(/a\/b/, { RegExp: regexpReducer }); // ["$:RegExp",["a\\/b",""]]
 ```
 
-### `$:SparseArray`
+A reader without the reviver sees an ordinary custom type it doesn't know, and throws `Unknown type RegExp`.
 
-The payload is the array's length, followed by each run of slots that are set: the index the run starts at, then an array of its values. Only arrays with at least one hole use it. An array with no holes is written as an ordinary array, even when these reducers are passed.
+Because it is a custom type, a RegExp is numbered like any other custom value. The value takes one number, and its payload array takes the next. So here 1 is the RegExp and 2 is its payload:
 
 ```js
-stringify([1, , 3], unsafeReducers); // ["$:SparseArray",[3,0,[1],2,[3]]]
-stringify([1, 2, 3, , 5, 6], unsafeReducers); // ["$:SparseArray",[6,0,[1,2,3],4,[5,6]]]
-stringify(new Array(3), unsafeReducers); // ["$:SparseArray",[3]]
-
-const sparse = [];
-sparse[2] = 'c';
-sparse[900] = 'z';
-stringify(sparse, unsafeReducers); // ["$:SparseArray",[901,2,["c"],900,["z"]]]
+const rx = /ab+c/gi;
+stringify([rx, rx], { RegExp: regexpReducer }); // [["$:RegExp",["ab+c","gi"]],"$R1"]
 ```
 
-Writing runs keeps the output small both for an array with a few holes, which is a couple of runs, and for an array that is mostly holes, which lists only what is set. Either way the writer never visits the holes, so `x[1e6] = 1` costs the same as `x[1] = 1`.
+## Sparse arrays
 
-`sparseArrayReviver` is a two-stage reviver (see [Custom types](#custom-types)). It creates an empty array before the payload is read, so a sparse array can contain itself:
+Sparse arrays aren't supported, and there is no helper to opt in. A sparse array is an array with holes: slots that have never been set, as in `[1, , 3]`. Holes behave differently from `undefined`. `forEach` and `map` skip them, `in` says they aren't there, and `JSON.stringify` writes them as `null`. Their length is just a number, so a tiny payload could describe an array with a length of four billion, and ordinary code that loops up to `length` would then do billions of steps. Reading one also means setting elements by index, and readers that didn't check those indices have let a payload set `__proto__` and replace an array's prototype.
+
+The writers throw at the first hole:
 
 ```js
-const self = [];
-self[5] = self;
-stringify(self, unsafeReducers); // ["$:SparseArray",[6,5,["$R0"]]]
+stringify([1, , 3]); // throws DevalueError: Cannot stringify a sparse array
 ```
 
-What the reviver checks:
-
-- Every run has to be an array. Its length is then bounded by the size of the input, where a number in the payload could claim a billion values: `["$:SparseArray",[5,0,{"length":1000000000}]]` and `["$:SparseArray",[5,1]]` are rejected with `Invalid input`.
-- Every index a run covers has to be a valid array index, a whole number from 0 to 2³² − 2. Anything else is rejected with `Invalid input`, which is what stops a payload from setting `__proto__` or any other property: `["$:SparseArray",[5,"__proto__",[{}]]]`, `["$:SparseArray",[5,-1,[1]]]`, `["$:SparseArray",[5,1.5,[1]]]` and `["$:SparseArray",[5,4294967294,[1,2]]]` are all rejected.
-- The length is set with `array.length`, so a length that isn't a valid array length throws a `RangeError`, as in `["$:SparseArray",[-3]]`.
-- The length comes from the input and isn't limited by the input's size, so the reviver doesn't allocate storage for it. `["$:SparseArray",[4294967295]]` is read straight away.
-- Nothing else is checked. The writer writes runs below the length, in increasing order and without overlap. If a payload breaks that rule, the array decides what happens: an index past the length makes the array longer, and an index written twice keeps the last value.
+If you need them anyway, write your own reducer and reviver. A tag such as `["$:SparseArray", ...]` is then an ordinary custom type, and without your reviver the reader throws `Unknown type SparseArray`. Your reviver has to make the checks above itself.
 
 ## References
 
@@ -622,7 +591,6 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 - **Typed arrays only accept a real buffer.** Without this check, `["$#Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$#Uint8Array",1000000000]`, `["$#Uint8Array",{"length":2}]`, `["$#Uint8Array","AQID"]`, a reference to a non-buffer `[{},["$#Uint8Array","$R1"]]` and a reference to itself `["$#Uint8Array","$R0"]`. The reader rejects bounds after the tag, `["$#Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$#Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
 - **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$#null` too, throws ``Cannot parse an object with a `__proto__` property``. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
-- **Sparse arrays aren't read by default.** If you opt in, `sparseArrayReviver` does the checking: only runs that are arrays, only valid array indices, and no storage allocated for the length (see [`$:SparseArray`](#sparsearray)).
 - **Promise ids are whole numbers of at least 1.** Promises are numbered from 1, so there is no promise 0 for a result to belong to. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
 - **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$#Object","$P2"],2,["$#Object","$P1"]]`.
 - **`$A` has the right shape.** It needs a root plus whole `id, result` pairs: `["$A"]`, `["$A","$P1",1]` and `["$A","$P1",1,5,2]` are rejected.
