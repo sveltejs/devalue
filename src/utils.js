@@ -151,37 +151,23 @@ function escape_raw(char) {
 	return raw_escapes[char];
 }
 
+/**
+ * Escapes what `JSON.stringify` leaves raw. One byte strings cannot contain
+ * the separators, so the scans are cheap when there is nothing to do
+ * @param {string} json
+ */
+export function escape_json(json) {
+	return json.indexOf('<') === -1 && json.indexOf('\u2028') === -1 && json.indexOf('\u2029') === -1
+		? json
+		: json.replace(json_leaves_raw, escape_raw);
+}
+
 /** @param {string} str */
 export function stringify_string(str) {
 	// the common case: nothing to escape, no per-character work
 	if (!needs_escape.test(str) && is_well_formed(str)) return `"${str}"`;
 
 	return JSON.stringify(str).replace(json_leaves_raw, escape_raw);
-}
-
-// Property names repeat across the values of one call and across calls, so
-// their quoted form is cached. Names come from the data being serialized, so
-// the cache is bounded in both directions: only short names are kept, and the
-// cache is emptied once it holds 1024 of them. Longer names are quoted on
-// every visit, like every other string.
-const MAX_CACHED_KEY_LENGTH = 64;
-
-/** @type {Map<string, string>} */
-const quoted_keys = new Map();
-
-/** @param {string} key */
-export function quote_key(key) {
-	if (key.length > MAX_CACHED_KEY_LENGTH) return stringify_string(key);
-
-	let quoted = quoted_keys.get(key);
-
-	if (quoted === undefined) {
-		if (quoted_keys.size >= 1024) quoted_keys.clear();
-		quoted = stringify_string(key);
-		quoted_keys.set(key, quoted);
-	}
-
-	return quoted;
 }
 
 /** @param {Record<string | symbol, any>} object */

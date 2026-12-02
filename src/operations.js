@@ -1,11 +1,5 @@
 import { MAX_ARRAY_INDEX } from './constants.js';
-import {
-	enumerable_symbols,
-	get_type,
-	is_buffer,
-	is_plain_object,
-	valid_array_indices
-} from './utils.js';
+import { get_type, is_buffer, is_plain_object, valid_array_indices } from './utils.js';
 
 /**
  * Merges caller-provided operation overrides over the defaults. Iterating the
@@ -32,9 +26,6 @@ export function merge_operations(defaults, overrides) {
 
 /** @type {{ kind: 'not-plain' }} */
 const NOT_PLAIN = /* @__PURE__ */ Object.freeze({ kind: 'not-plain' });
-
-/** @type {{ kind: 'symbol-keys' }} */
-const SYMBOL_KEYS = /* @__PURE__ */ Object.freeze({ kind: 'symbol-keys' });
 
 /**
  * The default implementations of every introspection/extraction operation
@@ -67,7 +58,7 @@ const stringify_operations = {
 
 	unbox: (boxed) => boxed.valueOf(),
 
-	toISOString: (date) => (isNaN(date.getDate()) ? '' : date.toISOString()),
+	timeOf: (date) => date.getTime(),
 
 	toStringValue: (value) => value.toString(),
 
@@ -101,7 +92,6 @@ const stringify_operations = {
 
 	shapeOf: (value) => {
 		if (!is_plain_object(value)) return NOT_PLAIN;
-		if (enumerable_symbols(value).length > 0) return SYMBOL_KEYS;
 
 		return {
 			kind: Object.getPrototypeOf(value) === null ? 'null-proto' : 'plain',
@@ -142,7 +132,7 @@ const shared_array_buffer_byte_length =
 const parse_operations = {
 	fromPrimitive: (primitive) => primitive,
 
-	fromISOString: (iso) => new Date(iso),
+	fromTime: (time) => new Date(time),
 
 	fromStringValue: (tag, text) => {
 		if (tag === 'URL') return new URL(text);
@@ -199,6 +189,17 @@ const parse_operations = {
 	createObject: () => ({}),
 
 	createNullPrototypeObject: () => Object.create(null),
+
+	createPromise: () => {
+		/** @type {(value: any) => void} */
+		let resolve = () => {};
+
+		const promise = new Promise((fulfil) => {
+			resolve = fulfil;
+		});
+
+		return { promise, resolve };
+	},
 
 	createSet: () => new Set(),
 
