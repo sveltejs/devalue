@@ -148,3 +148,93 @@ test('serializes typed arrays without Node globals', () => {
 		`
 	]);
 });
+
+// `stringify` writes each ArrayBuffer's base64 text as a placeholder, "$B-0",
+// and swaps the text in afterwards. Nothing in the value can be taken for one
+describe('base64 placeholders', () => {
+	const lookalikes = [
+		'$B-0',
+		'$B-1',
+		'$$B-0',
+		'"$B-0"',
+		'x"$B-0"',
+		'x"$B-0',
+		'$B-0"x',
+		'\\"$B-0"',
+		'","$B-0',
+		'["$B-0"]',
+		'$B-',
+		'$B-0x',
+		'$B-99999999999999999999'
+	];
+
+	// a placeholder that was left in: a whole value that is exactly "$B-<digits>"
+	/** @param {string} json */
+	const placeholder = (json) => /(^|[[,:])"\$B-\d+"([,\]}]|$)/.test(json);
+
+	/**
+	 * @param {number} n
+	 * @param {number} seed
+	 */
+	const bytes = (n, seed) =>
+		new Uint8Array(Array.from({ length: n }, (_, i) => (i * 7 + seed) % 256));
+
+	/** @type {Record<string, () => any>} */
+	const values = {
+		'lookalike strings around buffers': () => [
+			bytes(4, 1).buffer,
+			...lookalikes,
+			bytes(4, 2).buffer
+		],
+		'lookalike keys': () => ({
+			...Object.fromEntries(lookalikes.map((key, i) => [key, i % 2 ? bytes(3, i).buffer : key])),
+			last: bytes(5, 9)
+		}),
+		'lookalike Map keys and values': () =>
+			new Map(lookalikes.map((s, i) => [s, i % 2 ? bytes(2, i) : s])),
+		'lookalike URL': () => [bytes(2, 3).buffer, new URL('https://example.com/?q="$B-0"')],
+		'lookalike custom payload': () => [
+			new Wrapper('"$B-0"'),
+			bytes(2, 4).buffer,
+			new Wrapper('$B-0')
+		],
+		'many buffers': () => Array.from({ length: 30 }, (_, i) => bytes(i, i)),
+		'the root is a buffer': () => bytes(6, 5).buffer
+	};
+
+	class Wrapper {
+		/** @param {string} value */
+		constructor(value) {
+			this.value = value;
+		}
+	}
+
+	const reducers = { Wrapper: (/** @type {any} */ v) => v instanceof Wrapper && v.value };
+	const revivers = { Wrapper: (/** @type {string} */ v) => new Wrapper(v) };
+
+	for (const options of [undefined, { references: false }, { operations: {} }]) {
+		test.each(Object.keys(values))(`%s, ${JSON.stringify(options ?? {})}`, (name) => {
+			const value = values[name]();
+			const json = stringify(value, reducers, options);
+
+			assert.ok(!placeholder(json), json);
+			assert.deepEqual(parse(json, revivers), value);
+		});
+	}
+
+	test('stringifyAsync swaps them in for every root', async () => {
+		const value = {
+			a: Promise.resolve({ b: bytes(30, 1), s: '"$B-0"' }),
+			c: bytes(9, 2),
+			d: Promise.resolve(['$B-0', bytes(3, 3).buffer])
+		};
+
+		const json = await stringifyAsync(value);
+		assert.ok(!placeholder(json), json);
+
+		const result = parse(json);
+		assert.deepEqual(await result.a, { b: bytes(30, 1), s: '"$B-0"' });
+		assert.deepEqual(result.c, bytes(9, 2));
+		assert.deepEqual(await result.d, ['$B-0', bytes(3, 3).buffer]);
+	});
+});

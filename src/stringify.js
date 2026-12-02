@@ -1,4 +1,11 @@
-import { DevalueError, MAP_KEY, escape_json, format_path, stringify_string } from './utils.js';
+import {
+	DevalueError,
+	MAP_KEY,
+	digits,
+	escape_json,
+	format_path,
+	stringify_string
+} from './utils.js';
 import { MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
 import { encode64 } from './base64.js';
 import { default_stringify_operations as defaults, merge_operations } from './operations.js';
@@ -173,6 +180,13 @@ function writer(value, reducers, options, async) {
 
 	// the number of the root being written
 	let current = 0;
+
+	// the base64 text of each ArrayBuffer in the root being written. passed to
+	// JSON.stringify, it would be scanned for characters to escape, which costs
+	// more than encoding it and never finds any. so the root is written with a
+	// placeholder for each, "$B-0", "$B-1" and so on, which `splice` replaces
+	/** @type {string[]} */
+	const base64 = [];
 
 	/**
 	 * @param {string} message
@@ -355,7 +369,7 @@ function writer(value, reducers, options, async) {
 			throw fail(e);
 		}
 
-		roots.push({ text, id, start, wrapped: is_wrapped });
+		roots.push({ text: splice(text), id, start, wrapped: is_wrapped });
 	}
 
 	/** Writes `value`, which has no promises in it, as the only root */
@@ -369,7 +383,8 @@ function writer(value, reducers, options, async) {
 			throw fail(e);
 		}
 
-		return escape_json(is_wrapped ? '["$G",' + text + ']' : text);
+		text = splice(text);
+		return is_wrapped ? '["$G",' + text + ']' : text;
 	}
 
 	/** Resolves when every promise found has settled and been written */
@@ -716,7 +731,7 @@ function writer(value, reducers, options, async) {
 				}
 
 				case 'ArrayBuffer':
-					out = '$B' + encode64(ops.toArrayBuffer(thing));
+					out = '$B-' + (base64.push('$B' + encode64(ops.toArrayBuffer(thing))) - 1);
 					break;
 
 				default: {
@@ -776,7 +791,42 @@ function writer(value, reducers, options, async) {
 			out += ']';
 		}
 
-		return escape_json(out);
+		return out;
+	}
+
+	/**
+	 * Escapes a root's text, then puts the base64 text in place of each
+	 * placeholder. Only a whole string value that is exactly `"$B-<digits>"` is
+	 * one: it follows `[`, `,` or `:`, or starts the text, and is followed by
+	 * `,`, `]` or `}`, or ends it. Nothing in the value can look like that: a
+	 * string value starting with `$` is written as `$$...`, a key is followed
+	 * by `:`, and a quote inside a string is escaped, so it follows `\`
+	 * @param {string} text
+	 */
+	function splice(text) {
+		text = escape_json(text);
+		if (base64.length === 0) return text;
+
+		let out = '';
+		let last = 0;
+
+		for (let i = text.indexOf('"$B-'); i !== -1; i = text.indexOf('"$B-', i + 1)) {
+			const before = i === 0 ? 44 : text.charCodeAt(i - 1);
+			if (before !== 91 && before !== 44 && before !== 58) continue;
+
+			const end = text.indexOf('"', i + 4);
+			const after = end + 1 === text.length ? 44 : text.charCodeAt(end + 1);
+			if (after !== 44 && after !== 93 && after !== 125) continue;
+
+			const n = digits(text, i + 4, end);
+			if (n === -1 || n >= base64.length) continue;
+
+			out += text.slice(last, i + 1) + base64[n];
+			last = end;
+		}
+
+		base64.length = 0;
+		return out + text.slice(last);
 	}
 
 	return { write, only, settled, finish };

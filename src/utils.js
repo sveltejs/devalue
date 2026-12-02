@@ -255,3 +255,26 @@ export function valid_array_indices(array) {
 export function filter_array_indices(keys) {
 	return keys.slice(0, array_index_cut(keys));
 }
+
+/**
+ * The number written in `s` from `start` up to `end`. It has to be plain
+ * digits with no leading zero, which is also the fastest thing to read
+ * @param {string} s
+ * @param {number} start
+ * @param {number} end
+ * @returns {number} -1 if there is no such number
+ */
+export function digits(s, start, end) {
+	// no digits at all, or a leading zero
+	if (start >= end || (end - start > 1 && s.charCodeAt(start) === 48)) return -1;
+
+	let n = 0;
+
+	for (let i = start; i < end; i += 1) {
+		const digit = s.charCodeAt(i) - 48;
+		if (digit < 0 || digit > 9) return -1;
+		n = n * 10 + digit;
+	}
+
+	return n;
+}
