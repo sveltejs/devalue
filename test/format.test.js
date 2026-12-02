@@ -133,6 +133,34 @@ describe('strings that look like markers', () => {
 	});
 });
 
+describe('reducers', () => {
+	test('are not called on primitives', () => {
+		/** @type {any[]} */
+		const seen = [];
+		const reducers = { Spy: (value) => (seen.push(value), false) };
+
+		stringify({ s: 'text', n: 1, b: true, z: null, big: 1n, u: undefined, list: [2] }, reducers);
+
+		expect(seen).toEqual([
+			{ s: 'text', n: 1, b: true, z: null, big: 1n, u: undefined, list: [2] },
+			[2]
+		]);
+	});
+
+	test('are called on functions', () => {
+		function greet() {}
+		const json = stringify({ f: greet }, { Fn: (v) => typeof v === 'function' && v.name });
+
+		expect(json).toBe('{"f":["$:Fn","greet"]}');
+		expect(parse(json, { Fn: (name) => ({ name }) })).toEqual({ f: { name: 'greet' } });
+	});
+
+	test('a reducer that returns its own input refers to itself', () => {
+		const json = stringify({}, { Same: (v) => typeof v === 'object' && v });
+		expect(json).toBe('["$G",["$:Same","$R0"]]');
+	});
+});
+
 describe('custom revivers named after built-in types', () => {
 	test.each([
 		{ name: 'Date', value: new Date(1700000000000), given: 1700000000000 },
@@ -196,11 +224,35 @@ describe('custom revivers named after built-in types', () => {
 	test('a Map that contains itself is read like a custom type that does', () => {
 		const map = new Map();
 		map.set('self', map);
+		const json = stringify(map);
 
-		const revived = parse(stringify(map), { Map: (entries) => ({ entries }) });
+		expect(() => parse(json, { Map: (entries) => ({ entries }) })).toThrow(
+			'Invalid circular reference'
+		);
 
-		expect(revived.entries[0]).toBe('self');
-		expect(revived.entries[1].entries).toBe(revived.entries);
+		const revived = parse(json, {
+			Map: {
+				create: () => ({ entries: null }),
+				fill: (value, entries) => {
+					value.entries = entries;
+				}
+			}
+		});
+
+		expect(revived.entries).toEqual(['self', revived]);
+	});
+
+	test('a two-stage reviver can take over a built-in written as text', () => {
+		const revived = parse(stringify([new Date(5)]), {
+			Date: {
+				create: () => ({ time: 0 }),
+				fill: (value, time) => {
+					value.time = time;
+				}
+			}
+		});
+
+		expect(revived).toEqual([{ time: 5 }]);
 	});
 
 	// the values after a tagged built-in must keep their numbers whether or not

@@ -185,7 +185,7 @@ stringify([new Uint8Array(buffer), new Uint16Array(buffer)]);
 
 ### Custom types
 
-Custom types are what tagged arrays are for. On the writing side you pass reducers to `stringify`. Each reducer is named after a type and returns something truthy for the values it handles. The value is then written as `["$:Name", whatever the reducer returned]`. Reducers are tried in order, before any built-in handling, and the first truthy result wins.
+Custom types are what tagged arrays are for. On the writing side you pass reducers to `stringify`. Each reducer is named after a type and returns something truthy for the values it handles. The value is then written as `["$:Name", whatever the reducer returned]`. Reducers are tried in order, before any built-in handling, and the first truthy result wins. They are only tried on objects and functions: strings, numbers, booleans, BigInts, `null` and `undefined` are always written as themselves.
 
 ```js
 class Vector {
@@ -203,6 +203,36 @@ parse('["$:Vector",[30,40]]', { Vector: ([x, y]) => new Vector(x, y) });
 ```
 
 On the reading side, `parse` needs a reviver with the same name, which is given the payload after it has been read. A tag with no reviver and no built-in meaning is an error (`Unknown type Name`).
+
+A reviver is called once, with the whole payload. That means a custom value's payload can't refer back to the custom value itself, because the value doesn't exist until the reviver returns: the reader throws `Invalid circular reference`. A type whose values can contain themselves needs a two-stage reviver instead. `create` makes the value before its payload is read, so a reference to it from inside the payload is that value, and `fill` is given the value and the whole payload:
+
+```js
+class Node {
+	constructor(name) {
+		this.name = name;
+		this.next = null;
+	}
+}
+
+const node = new Node('a');
+node.next = node;
+
+stringify(node, { Node: (n) => n instanceof Node && { name: n.name, next: n.next } });
+// ["$G",["$:Node",{"name":"a","next":"$R0"}]]
+
+parse('["$G",["$:Node",{"name":"a","next":"$R0"}]]', {
+	Node: {
+		create: () => new Node(''),
+		fill: (n, payload) => {
+			n.name = payload.name;
+			n.next = payload.next;
+		}
+	}
+});
+// <ref *1> Node { name: 'a', next: [Circular *1] }
+```
+
+In a cycle through several custom types, only the ones that are referred to before their payload is complete need to be two-stage.
 
 ### Revivers named after built-in types
 
@@ -293,7 +323,7 @@ Within a wrapped root, the reader numbers values in the order it meets them as i
 These get a number:
 
 - Every object, including arrays, sparse arrays, Dates, RegExps, URLs, URLSearchParams, Temporal values, ArrayBuffers (`$B`), Maps, Sets, boxed primitives, null-prototype objects, typed arrays and DataViews.
-- Every custom value, even when the value the reducer matched was a primitive.
+- Every custom value.
 - Every string at least 32 characters long (`MIN_SHARED_STRING`, counted in UTF-16 code units, as JavaScript's `length` counts them). The first time such a string appears it is written out. After that it is a reference.
 - The payload inside a tagged array, if it is an object or array. It takes the number right after its owner. So the array inside `["$:Map", [...]]`, the array inside `["$:Set", [...]]`, the `[buffer, byteOffset, length]` array of a partial view and the object inside `["$:null", {...}]` each take one number. A custom type's payload is numbered in the same way.
 
@@ -375,13 +405,11 @@ stringify([Object(long), long]);
 // ["$G",[["$:Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]]
 ```
 
-A custom value whose reducer matched a primitive still takes a number, but is written out again each time it appears. Only objects and long strings are shared.
-
 ### How a reference is written
 
 A reference is `$R` followed by the number in plain decimal digits, with no leading zeros, no sign and no decimal point. It always points to a value that has already been numbered, which means earlier in the text, or a value that contains the reference. A forward reference is rejected.
 
-If a custom value's payload refers back to the custom value itself, the reader calls that reviver early, with the payload as far as it has been read, and calls it again once the payload is complete. If there is no payload yet to give it, the reader throws `Invalid circular reference`.
+If a custom value's payload refers back to the custom value itself, the reader throws `Invalid circular reference`, unless its reviver is a two-stage one (see [Custom types](#custom-types)).
 
 ### Writing without references
 

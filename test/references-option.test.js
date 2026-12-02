@@ -77,13 +77,10 @@ describe('stringify with references: false', () => {
 		expect(() => stringify(box, box_reducers, strict)).toThrow(/circular reference/);
 	});
 
-	test.each([{ options: strict }, { options: undefined }])(
-		'throws on a reducer that returns its own primitive input ($options)',
-		({ options }) => {
-			const reducers = { Same: (v) => typeof v === 'string' && v };
-			expect(() => stringify('x', reducers, options)).toThrow(/circular reference/);
-		}
-	);
+	test('throws on a reducer that returns its own input', () => {
+		const reducers = { Same: (v) => typeof v === 'object' && v };
+		expect(() => stringify({}, reducers, strict)).toThrow(/circular reference/);
+	});
 
 	test('writes a shared custom value out each time', () => {
 		const shared = new Box(1);

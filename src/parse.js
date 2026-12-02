@@ -39,7 +39,7 @@ function digits(s, start, end) {
 /**
  * Revive a value serialized with `devalue.stringify`
  * @param {string} serialized
- * @param {Record<string, (value: any) => any>} [revivers]
+ * @param {Record<string, import('./types.js').Reviver>} [revivers]
  * @param {import('./types.js').ParseOptions} [options]
  */
 export function parse(serialized, revivers, options) {
@@ -50,7 +50,7 @@ export function parse(serialized, revivers, options) {
  * Revive a value that was serialized with `devalue.stringify` and has
  * already been through `JSON.parse`.
  * @param {any} parsed
- * @param {Record<string, (value: any) => any>} [revivers]
+ * @param {Record<string, import('./types.js').Reviver>} [revivers]
  * @param {import('./types.js').ParseOptions} [options]
  */
 export function unflatten(parsed, revivers, options) {
@@ -59,7 +59,7 @@ export function unflatten(parsed, revivers, options) {
 
 /**
  * @param {any} payload
- * @param {Record<string, (value: any) => any> | undefined} revivers
+ * @param {Record<string, import('./types.js').Reviver> | undefined} revivers
  * @param {import('./types.js').ParseOptions | undefined} options
  * @param {boolean} copy whether to copy containers. If `false`, `revive` may modify `payload` or any of its children
  */
@@ -93,10 +93,11 @@ function revive(payload, revivers, options, copy) {
 	/** @type {any[] | null} */
 	let values = null;
 
-	// custom values such as ["$:Vector", ...] whose reviver hasn't run yet,
-	// because their payload is still being read, by number. a reference to one
-	// of these is a cycle through a custom type, which `reference` handles
-	/** @type {Map<number, (value: any) => any> | null} */
+	// the numbers of custom values such as ["$:Vector", ...] whose reviver
+	// hasn't run yet, because their payload is still being read. a reference
+	// to one of these is a cycle through a custom type, which is an error
+	// unless the reviver is a two-stage one
+	/** @type {Set<number> | null} */
 	let unrevived = null;
 
 	// A value with promises in it is ["$A", root, id, result, id, result, ...].
@@ -130,17 +131,33 @@ function revive(payload, revivers, options, copy) {
 	/**
 	 * A custom reviver named after a built-in type that is written as text takes
 	 * over that type. It is given what the text stands for: the time for a Date,
-	 * `[source, flags]` for a RegExp, and the text itself otherwise
+	 * `[source, flags]` for a RegExp, and the text itself otherwise. Without one,
+	 * `fallback` is used
+	 * @template {((payload: any) => any) | undefined} F
 	 * @param {string} name
+	 * @param {F} fallback
+	 * @returns {((payload: any) => any) | F}
 	 */
-	function shadow(name) {
-		return revivers && Object.hasOwn(revivers, name) ? revivers[name] : undefined;
+	function shadow(name, fallback) {
+		if (!revivers || !Object.hasOwn(revivers, name)) return fallback;
+
+		const reviver = revivers[name];
+		if (typeof reviver === 'function') return reviver;
+
+		// a value written as text can't refer to itself, so the two stages run together
+		return (/** @type {any} */ payload) => {
+			const value = reviver.create();
+			reviver.fill(value, payload);
+			return value;
+		};
 	}
 
-	const date_reviver = shadow('Date');
-	const regexp_reviver = shadow('RegExp');
-	const bigint_reviver = shadow('BigInt');
-	const buffer_reviver = shadow('ArrayBuffer');
+	const date_reviver = shadow('Date', (time) => ops.fromTime(time));
+	const regexp_reviver = shadow('RegExp', ([source, flags]) =>
+		ops.fromRegExpInfo(source, flags || undefined)
+	);
+	const bigint_reviver = shadow('BigInt', (s) => ops.fromPrimitive(BigInt(s)));
+	const buffer_reviver = shadow('ArrayBuffer', (s) => ops.fromArrayBuffer(decode64(s)));
 
 	/**
 	 * @template T
@@ -199,20 +216,10 @@ function revive(payload, revivers, options, copy) {
 
 		if (values === null || n >= values.length) invalid();
 
-		const reviver = unrevived?.get(n);
-
-		if (reviver) {
-			// a custom value that refers to itself from inside its own payload.
-			// the payload is the next numbered value. if it exists the reviver
-			// is called early, with the payload as it is so far, and is called
-			// again once the payload is complete
-			if (n + 1 >= values.length || unrevived?.has(n + 1)) {
-				throw new Error('Invalid circular reference');
-			}
-
-			unrevived?.delete(n);
-			return (values[n] = reviver(values[n + 1]));
-		}
+		// a custom value that refers to itself from inside its own payload. its
+		// reviver hasn't run, so there is nothing to refer to. a two-stage
+		// reviver creates the value first, so it never gets here
+		if (unrevived?.has(n)) throw new Error('Invalid circular reference');
 
 		return values[n];
 	}
@@ -262,7 +269,7 @@ function revive(payload, revivers, options, copy) {
 	 * @param {string} value
 	 */
 	function text(tag, value) {
-		const reviver = shadow(tag);
+		const reviver = shadow(tag, undefined);
 		return reviver ? reviver(value) : ops.fromStringValue(tag, value);
 	}
 
@@ -292,8 +299,7 @@ function revive(payload, revivers, options, copy) {
 
 			// n
 			case 110:
-				if (bigint_reviver) return bigint_reviver(s.slice(2));
-				return ops.fromPrimitive(BigInt(s.slice(2)));
+				return bigint_reviver(s.slice(2));
 
 			// R
 			case 82:
@@ -309,8 +315,7 @@ function revive(payload, revivers, options, copy) {
 				const negative = s.charCodeAt(2) === 45;
 				const n = digits(s, negative ? 3 : 2, s.length);
 				const time = n === -1 ? NaN : negative ? -n : n;
-				if (date_reviver) return register(date_reviver(time));
-				return register(ops.fromTime(time));
+				return register(date_reviver(time));
 			}
 
 			// X
@@ -320,15 +325,12 @@ function revive(payload, revivers, options, copy) {
 
 				const source = s.slice(slash + 1);
 				const flags = s.slice(2, slash);
-				if (regexp_reviver) return register(regexp_reviver([source, flags]));
-
-				return register(ops.fromRegExpInfo(source, flags || undefined));
+				return register(regexp_reviver([source, flags]));
 			}
 
 			// B
 			case 66:
-				if (buffer_reviver) return register(buffer_reviver(s.slice(2)));
-				return register(ops.fromArrayBuffer(decode64(s.slice(2))));
+				return register(buffer_reviver(s.slice(2)));
 
 			// U
 			case 85:
@@ -351,21 +353,19 @@ function revive(payload, revivers, options, copy) {
 
 	/**
 	 * @param {any} v
-	 * @param {boolean} [fresh] build a new array or object even when reviving in place
 	 * @returns {any}
 	 */
-	function build(v, fresh) {
+	function build(v) {
 		if (typeof v === 'string') return string(v);
 		if (v === null || typeof v !== 'object') return ops.fromPrimitive(v);
-		return Array.isArray(v) ? array(v, fresh) : object(v, fresh);
+		return Array.isArray(v) ? array(v) : object(v);
 	}
 
 	/**
 	 * @param {any[]} v
-	 * @param {boolean} [fresh] build a new array even when reviving in place
 	 * @returns {any}
 	 */
-	function array(v, fresh) {
+	function array(v) {
 		const first = v[0];
 
 		if (typeof first === 'string' && first.charCodeAt(0) === 36) {
@@ -373,7 +373,7 @@ function revive(payload, revivers, options, copy) {
 			if (first === '$S') return sparse(v);
 		}
 
-		if (in_place && !fresh) {
+		if (in_place) {
 			if (copy) v = v.slice();
 			if (values !== null) values.push(v);
 
@@ -435,11 +435,10 @@ function revive(payload, revivers, options, copy) {
 
 	/**
 	 * @param {Record<string, any>} v
-	 * @param {boolean} [fresh] build a new object even when reviving in place
 	 * @returns {any}
 	 */
-	function object(v, fresh) {
-		if (in_place && !fresh) {
+	function object(v) {
+		if (in_place) {
 			// own enumerable properties only, whatever the prototype was
 			if (copy) v = { ...v };
 			if (values !== null) values.push(v);
@@ -504,16 +503,20 @@ function revive(payload, revivers, options, copy) {
 
 			const reviver = revivers[name];
 
+			// `{ create, fill }`: the value exists before its payload is read, so
+			// the payload can refer to it
+			if (typeof reviver !== 'function') {
+				const value = register(reviver.create());
+				reviver.fill(value, build(v[1]));
+				return value;
+			}
+
 			if (values === null) return reviver(build(v[1]));
 
 			const n = values.push(undefined) - 1;
-			(unrevived ??= new Map()).set(n, reviver);
+			(unrevived ??= new Set()).add(n);
 
-			// if the value refers to itself, its reviver is called early with
-			// the payload as it is so far. a payload revived in place would
-			// still hold unrevived children then, so it is built afresh, and a
-			// child only appears in it once that child is complete
-			const value = reviver(build(v[1], true));
+			const value = reviver(build(v[1]));
 
 			unrevived.delete(n);
 			values[n] = value;

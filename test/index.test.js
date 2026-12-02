@@ -2845,45 +2845,64 @@ describe('stringifyAsync: errors', () => {
 });
 
 describe('circular references through custom types', () => {
-	test.each([
+	const readers = [
 		{ name: 'parse', read: (json, revivers) => parse(json, revivers) },
 		{ name: 'unflatten', read: (json, revivers) => unflatten(JSON.parse(json), revivers) },
 		{
 			name: 'parse with operations',
 			read: (json, revivers) => parse(json, revivers, through_operations)
 		}
-	])(
-		'$name: a reviver called early only sees the parts of its payload that are complete',
+	];
+
+	// the custom value is 0 and its payload is 1. the payload refers back to the
+	// value before its own last two elements have been revived
+	const json = '["$G",["$:Box",["first","$D0","$R0","$u",{"a":"$N"}]]]';
+
+	test.each(readers)(
+		'$name: a reviver whose payload refers to its value is an error',
 		({ read }) => {
 			/** @type {any[]} */
-			const seen = [];
+			const calls = [];
+			const Box = (payload) => (calls.push(payload), { payload });
 
-			// the custom value is 0 and its payload is 1. the payload refers back to
-			// the value before its own last two elements have been revived
-			const result = read('["$G",["$:Box",["first","$D0","$R0","$u",{"a":"$N"}]]]', {
-				Box: (payload) => {
-					seen.push(Object.keys(payload).map((key) => [key, payload[key]]));
-					return { payload };
+			expect(() => read(json, { Box })).toThrow('Invalid circular reference');
+			expect(calls).toEqual([]);
+		}
+	);
+
+	test.each(readers)(
+		'$name: a two-stage reviver is filled once, with the whole payload',
+		({ read }) => {
+			/** @type {any[]} */
+			const calls = [];
+
+			const result = read(json, {
+				Box: {
+					create: () => ({ payload: null }),
+					fill: (box, payload) => {
+						calls.push(payload.length);
+						box.payload = payload;
+					}
 				}
 			});
 
-			expect(seen).toHaveLength(2);
-			expect(seen[0]).toEqual([
-				['0', 'first'],
-				['1', new Date(0)]
-			]);
-			expect(seen[1]).toHaveLength(5);
-
-			expect(result.payload).toEqual([
-				'first',
-				new Date(0),
-				{ payload: result.payload },
-				undefined,
-				{ a: NaN }
-			]);
-			expect(result.payload[2].payload).toBe(result.payload);
+			expect(calls).toEqual([5]);
+			expect(result.payload).toEqual(['first', new Date(0), result, undefined, { a: NaN }]);
+			expect(result.payload[2]).toBe(result);
 		}
 	);
+
+	test('a reviver is called once, with the whole payload', () => {
+		/** @type {any[]} */
+		const calls = [];
+		const shared = new Foo({ name: 'shared' });
+		const json = stringify([shared, shared], { Foo: (x) => x instanceof Foo && x.value });
+
+		const result = parse(json, { Foo: (value) => (calls.push(value), new Foo(value)) });
+
+		expect(calls).toEqual([{ name: 'shared' }]);
+		expect(result[0]).toBe(result[1]);
+	});
 
 	test('resolves circular reference through two custom types', () => {
 		const foo = new Foo({ name: 'outer' });
@@ -2894,26 +2913,18 @@ describe('circular references through custom types', () => {
 			Foo: (x) => x instanceof Foo && x.value,
 			Bar: (x) => x instanceof Bar && x.value
 		};
-		const fooCache = new WeakMap();
-		const barCache = new WeakMap();
 		const revivers = {
-			Foo: (x) => {
-				let inst = fooCache.get(x);
-				if (!inst) {
-					inst = Object.create(Foo.prototype);
-					fooCache.set(x, inst);
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			},
-			Bar: (x) => {
-				let inst = barCache.get(x);
-				if (!inst) {
-					inst = Object.create(Bar.prototype);
-					barCache.set(x, inst);
+			Bar: {
+				create: () => Object.create(Bar.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			}
 		};
 
@@ -2932,16 +2943,12 @@ describe('circular references through custom types', () => {
 		const reducers = {
 			Foo: (x) => x instanceof Foo && x.value
 		};
-		const fooCache = new WeakMap();
 		const revivers = {
-			Foo: (x) => {
-				let inst = fooCache.get(x);
-				if (!inst) {
-					inst = Object.create(Foo.prototype);
-					fooCache.set(x, inst);
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			}
 		};
 
@@ -2950,6 +2957,29 @@ describe('circular references through custom types', () => {
 
 		expect(result instanceof Foo).toBeTruthy();
 		expect(result.value.ref).toBe(result);
+	});
+
+	test('a cycle through two custom types needs only one of them to be two-stage', () => {
+		const foo = new Foo({ name: 'outer' });
+		foo.value.ref = new Bar({ name: 'inner', ref: foo });
+
+		const json = stringify(foo, {
+			Foo: (x) => x instanceof Foo && x.value,
+			Bar: (x) => x instanceof Bar && x.value
+		});
+
+		const result = parse(json, {
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
+				}
+			},
+			Bar: (value) => new Bar(value)
+		});
+
+		expect(result.value.ref instanceof Bar).toBeTruthy();
+		expect(result.value.ref.value.ref).toBe(result);
 	});
 });
 

@@ -165,7 +165,21 @@ const vector = devalue.parse(stringified, {
 console.log(vector.magnitude()); // 50
 ```
 
-If a function passed to `stringify` returns a truthy value, it's treated as a match.
+If a function passed to `stringify` returns a truthy value, it's treated as a match. Reducers are only called on objects and functions, never on strings, numbers, booleans, BigInts, `null` or `undefined`.
+
+A reviver is called once, with the whole payload, so a custom value that contains itself (directly or through other values) can't be revived by a plain function: `parse` throws `Invalid circular reference`. For those types, use a two-stage reviver. `create` makes the value before its payload is read, so anything inside the payload that refers back to it gets that value, and `fill` completes it:
+
+```js
+const node = devalue.parse(stringified, {
+  Node: {
+    create: () => new Node(),
+    fill: (node, payload) => {
+      node.name = payload.name;
+      node.next = payload.next;
+    }
+  }
+});
+```
 
 A reviver named after a built-in type takes it over, and is given what that type was written as:
 

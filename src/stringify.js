@@ -50,7 +50,6 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 // Without promises, the payload is just the main root.
 
 const CIRCULAR = 'Cannot stringify a circular reference when `references` is `false`';
-const REDUCER_LOOP = 'Cannot stringify a circular reference through a reducer';
 const THENABLE = 'Cannot stringify a Promise or thenable — use stringifyAsync instead';
 const PROTO = 'Cannot stringify objects with __proto__ keys';
 
@@ -109,7 +108,6 @@ function writer(value, reducers, options, async) {
 			custom.push({ tag: '$:' + key, fn: reducers[key] });
 		}
 	}
-	const has_custom = custom.length > 0;
 
 	/** @type {Map<any, number>} */
 	const seen = new Map();
@@ -120,10 +118,6 @@ function writer(value, reducers, options, async) {
 	// the values on the way to the one being written, when `references` is `false`
 	/** @type {any[]} */
 	const stack = [];
-
-	// primitives a reducer is being applied to, so one that returns its input is caught
-	/** @type {Set<any>} */
-	const reducing = new Set();
 
 	// how many numbered values have been written, in every root so far
 	let count = 0;
@@ -608,14 +602,9 @@ function writer(value, reducers, options, async) {
 		if (fast) {
 			type = typeof thing;
 
-			if (type === 'string') {
-				if (!has_custom) return string(thing);
-			} else if (type === 'boolean') {
-				if (!has_custom) return thing;
-			} else if (thing === null) {
-				if (!has_custom) return null;
-				type = 'null';
-			}
+			if (type === 'string') return string(thing);
+			if (type === 'boolean') return thing;
+			if (thing === null) return null;
 		} else {
 			type = ops.typeOf(thing);
 		}
@@ -631,15 +620,19 @@ function writer(value, reducers, options, async) {
 			if (number === Infinity) return '$I';
 			if (number === -Infinity) return '$i';
 			if (number === 0 && 1 / number < 0) return '$z';
-			if (fast && !has_custom) return number;
+			if (fast) return number;
 		}
 
 		const is_object = type === 'object';
 
+		// reducers are only tried on objects and functions, which are told apart
+		// by identity, so a reducer that returns its input is a cycle like any other
+		const reducible = is_object || type === 'function';
+
 		/** @type {any} */
 		let id;
 
-		if (is_object) {
+		if (reducible) {
 			id = ops.identify(thing);
 
 			if (references) {
@@ -650,28 +643,19 @@ function writer(value, reducers, options, async) {
 					if (stack[i] === id) error(CIRCULAR, thing);
 				}
 			}
-		}
 
-		for (let i = 0; i < custom.length; i += 1) {
-			const payload = custom[i].fn(thing);
+			for (let i = 0; i < custom.length; i += 1) {
+				const payload = custom[i].fn(thing);
 
-			if (payload) {
-				if (is_object) {
+				if (payload) {
 					if (references) seen.set(id, count++);
 					else stack.push(id);
-				} else {
-					id = ops.identify(thing);
-					if (reducing.has(id)) error(REDUCER_LOOP, thing);
-					reducing.add(id);
-					if (references) count += 1;
+
+					const written = w(payload);
+					if (!references) stack.pop();
+
+					return [custom[i].tag, written];
 				}
-
-				const written = w(payload);
-
-				if (!is_object) reducing.delete(id);
-				else if (!references) stack.pop();
-
-				return [custom[i].tag, written];
 			}
 		}
 

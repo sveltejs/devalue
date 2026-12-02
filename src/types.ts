@@ -4,6 +4,23 @@ export * from './index.js';
 
 export type { JavaScriptFragment };
 
+/**
+ * Revives a custom type from the payload its reducer returned. Either a
+ * function given the payload, or a two-stage reviver for a type whose payload
+ * can refer back to the value itself
+ */
+export type Reviver = ((payload: any) => any) | TwoStageReviver;
+
+/**
+ * A reviver in two stages. `create` makes the value before its payload is
+ * read, so a reference to the value from inside its own payload is the value
+ * `create` returned. `fill` is then given that value and the complete payload
+ */
+export interface TwoStageReviver<T = any> {
+	create(): T;
+	fill(value: T, payload: any): void;
+}
+
 export type StringValueTag =
 	| 'URL'
 	| 'URLSearchParams'
