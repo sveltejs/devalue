@@ -545,6 +545,7 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 - A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R"`.
 - A reference into a root that is missing, comes later or is not wrapped: `["$G",[{},"$R0:1"]]` (no `$A`), `["$A",{"a":{},"p":"$P1"},1,["$R0:1"]]` (main root not wrapped), `["$A",["$G",{"a":"$R1:0","p":"$P1"}],1,["$G",[{}]]]` (root 1 comes later).
 - A custom value that refers to itself before its payload exists: `["$G",["$:Custom","$R0"]]` throws `Invalid circular reference`.
+- A boxed primitive or typed array that refers to itself from inside its payload, such as `["$G",["$:Object","$R0"]]` or `["$G",["$:Uint8Array","$R0"]]`, throws `Invalid circular reference` too.
 
 ### Tagged arrays with the wrong shape
 
