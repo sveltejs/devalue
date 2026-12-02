@@ -4,8 +4,8 @@ import {
 	stringify,
 	stringifyAsync,
 	unflatten,
-	unsafeReducers,
-	unsafeRevivers
+	regexpReducer,
+	regexpReviver
 } from '../src/index.js';
 import { get_type } from '../src/utils.js';
 import { settle } from './settle.js';
@@ -31,9 +31,9 @@ class Vec {
 		this.y = y;
 	}
 }
-// regular expressions and sparse arrays are generated too, so their helpers are tested here
-const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y], ...unsafeReducers };
-const revivers = { Vec: ([x, y]) => new Vec(x, y), ...unsafeRevivers };
+// regular expressions are generated too, so their helpers are tested here
+const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y], RegExp: regexpReducer };
+const revivers = { Vec: ([x, y]) => new Vec(x, y), RegExp: regexpReviver };
 
 const long = (s) => s.padEnd(40, '-');
 const strings = [
@@ -169,8 +169,6 @@ function generate(mode) {
 				if (mode.cycles) pool.push(a);
 				const n = int(5);
 				for (let i = 0; i < n; i++) a.push(value(depth - 1));
-				if (n > 0 && rand() < 0.1) delete a[int(n)];
-				if (rand() < 0.04) a[n + 20 + int(5000)] = primitive();
 				return made(a);
 			}
 			case 3:
@@ -307,7 +305,6 @@ function same(a, b) {
 		switch (tag) {
 			case 'Array': {
 				if (a.length !== b.length) bad('length');
-				// by key rather than by index, so holes count and sparse arrays stay cheap
 				const ka = Object.keys(a),
 					kb = Object.keys(b);
 				if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) bad('array keys');

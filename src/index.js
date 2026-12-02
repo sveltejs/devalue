@@ -8,12 +8,6 @@ export {
 export {
 	regexp_replacer as regexpReplacer,
 	regexp_reducer as regexpReducer,
-	regexp_reviver as regexpReviver,
-	sparse_array_replacer as sparseArrayReplacer,
-	sparse_array_reducer as sparseArrayReducer,
-	sparse_array_reviver as sparseArrayReviver,
-	unsafe_replacer as unsafeReplacer,
-	unsafe_reducers as unsafeReducers,
-	unsafe_revivers as unsafeRevivers
+	regexp_reviver as regexpReviver
 } from './custom.js';
 export { DevalueError } from './utils.js';

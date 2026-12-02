@@ -4,9 +4,7 @@ import {
 	parse,
 	stringify,
 	stringifyAsync,
-	unflatten,
-	unsafeReducers,
-	unsafeRevivers
+	unflatten
 } from '../src/index.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
@@ -766,7 +764,7 @@ describe('reference numbers', () => {
 	});
 });
 
-describe('reading dates, and sparse arrays with their helpers', () => {
+describe('reading dates', () => {
 	// the reader does not check a payload beyond what keeps it safe, or what
 	// is no slower to check than to let through
 	const readers = [
@@ -779,34 +777,6 @@ describe('reading dates, and sparse arrays with their helpers', () => {
 	];
 
 	describe.each(readers)('$name', ({ read }) => {
-		// the indices of a sparse array only have to be indices
-		test.each([
-			{ json: '["$:SparseArray",[3,2,["c"],0,["a"]]]', value: ['a', , 'c'] },
-			{ json: '["$:SparseArray",[3,0,["a"],0,["b"]]]', value: ['b', , ,] },
-			{ json: '["$:SparseArray",[1,3,["d"]]]', value: [, , , 'd'] },
-			{ json: '["$:SparseArray",[3,1,["$u"]]]', value: [, undefined, ,] },
-			{ json: '["$:SparseArray",[3,1,[]]]', value: [, , ,] }
-		])('reads $json', ({ json, value }) => {
-			expect(read(json, unsafeRevivers)).toEqual(value);
-		});
-
-		test.each([
-			'["$:SparseArray",[1,"__proto__",[{}]]]',
-			'["$:SparseArray",[3,-1,["a"]]]',
-			'["$:SparseArray",[3,1.5,["a"]]]',
-			'["$:SparseArray",[3,4294967294,[1,2]]]',
-			// a run's length has to be its real size, not a number from the payload
-			'["$:SparseArray",[3,0,{"length":1000000000}]]',
-			'["$:SparseArray",[3,1]]'
-		])('rejects %s', (json) => {
-			expect(() => read(json, unsafeRevivers)).toThrow('Invalid input');
-		});
-
-		// an invalid length is rejected by the array itself
-		test('rejects a negative length', () => {
-			expect(() => read('["$:SparseArray",[-1]]', unsafeRevivers)).toThrow(RangeError);
-		});
-
 		test.each([
 			{ json: '"$D0"', value: new Date(0) },
 			{ json: '"$D5"', value: new Date(5) },
@@ -857,15 +827,5 @@ describe('reading dates, and sparse arrays with their helpers', () => {
 			const date = new Date(time);
 			expect(parse(stringify(date)).getTime()).toBe(date.getTime());
 		}
-	});
-
-	test('a sparse array is read back from the indices in order', () => {
-		const sparse = [];
-		sparse[2] = 'c';
-		sparse[900] = 'z';
-
-		const json = '["$:SparseArray",[901,2,["c"],900,["z"]]]';
-		expect(stringify(sparse, unsafeReducers)).toBe(json);
-		expect(parse(json, unsafeRevivers)).toEqual(sparse);
 	});
 });

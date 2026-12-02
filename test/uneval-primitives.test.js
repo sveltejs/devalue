@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'vitest';
-import { parse, sparseArrayReplacer, stringify, uneval } from '../src/index.js';
+import { parse, stringify, uneval } from '../src/index.js';
 
 describe('uneval: repeated primitives', () => {
 	describe.each([
@@ -62,8 +62,6 @@ describe('uneval: repeated primitives', () => {
 			const map = new Map([[primitive, primitive]]);
 			const set = new Set([primitive]);
 			const box = Object(primitive);
-			const sparse = [];
-			sparse[1000] = primitive;
 			const value = Object.assign(Object.create(null), {
 				primitive,
 				array,
@@ -73,12 +71,11 @@ describe('uneval: repeated primitives', () => {
 				set,
 				set_again: set,
 				box,
-				box_again: box,
-				sparse
+				box_again: box
 			});
 			value.self = value;
 
-			const result = (0, eval)(uneval(value, sparseArrayReplacer));
+			const result = (0, eval)(uneval(value));
 			assert.strictEqual(Object.getPrototypeOf(result), null);
 			assert.strictEqual(result.self, result);
 			assert.strictEqual(result.primitive, primitive);
@@ -90,7 +87,6 @@ describe('uneval: repeated primitives', () => {
 			assert.ok(result.set.has(primitive));
 			assert.strictEqual(result.box, result.box_again);
 			assert.strictEqual(result.box.valueOf(), primitive);
-			assert.deepStrictEqual(result.sparse, sparse);
 		});
 	});
 

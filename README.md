@@ -12,7 +12,7 @@ Like `JSON.stringify`, but handles
 - `URL` and `URLSearchParams`
 - `Temporal`
 - custom types via replacers, reducers and revivers
-- regular expressions and sparse arrays, [if you opt in](#regular-expressions-and-sparse-arrays)
+- regular expressions, [if you opt in](#regular-expressions)
 - promises (via `stringifyAsync`)
 
 Try it out [here](https://svelte.dev/repl/138d70def7a748ce9eda736ef1c71239?version=3.49.0).
@@ -83,7 +83,7 @@ const serialized = devalue.stringify(data, undefined, { references: false });
 const value = devalue.parse(serialized, undefined, { references: false });
 ```
 
-The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. `sparseArrayReviver` is one of those: the length of the array it returns is read from the payload.
+The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input.
 
 ### `stringifyAsync`
 
@@ -207,25 +207,22 @@ The replacer must return a source created with the supplied `js` tag, or `undefi
 
 Note that any variables referenced in the resulting JavaScript (like `Vector` in the example above) must be in scope when it runs.
 
-### Regular expressions and sparse arrays
+### Regular expressions
 
-Regular expressions and sparse arrays (arrays with holes) are not supported by default: `uneval`, `stringify` and `stringifyAsync` throw on them. They have repeatedly been a source of security problems, and they are rare in application data. If you need them, devalue exports helpers that add them back as custom types:
-
-```js
-const source = devalue.uneval(value, devalue.unsafeReplacer);
-
-const stringified = devalue.stringify(value, devalue.unsafeReducers);
-const value = devalue.parse(stringified, devalue.unsafeRevivers);
-```
-
-Each is also exported on its own, as `regexpReplacer`, `regexpReducer`, `regexpReviver`, `sparseArrayReplacer`, `sparseArrayReducer` and `sparseArrayReviver`. The reducers and revivers go under the names `RegExp` and `SparseArray`:
+Regular expressions are not supported by default: `uneval`, `stringify` and `stringifyAsync` throw on them. A pattern is code rather than data, and some patterns take exponential time on the right input. If you need them, devalue exports helpers that add them back as a custom type, under the name `RegExp`:
 
 ```js
+const source = devalue.uneval(value, devalue.regexpReplacer);
+
 const stringified = devalue.stringify(value, { RegExp: devalue.regexpReducer });
 const value = devalue.parse(stringified, { RegExp: devalue.regexpReviver });
 ```
 
-Only opt in if the code receiving these values can handle them safely. In particular, don't run a regular expression from an untrusted source against a string from an untrusted source. `sparseArrayReviver` is two-stage, so a sparse array can contain itself, but `sparseArrayReplacer` can't write one that does.
+Only opt in if the code receiving these values can handle them safely. In particular, don't run a regular expression from an untrusted source against a string from an untrusted source.
+
+### Sparse arrays
+
+Sparse arrays (arrays with holes, such as `[1, , 3]`) are not supported: `uneval`, `stringify` and `stringifyAsync` throw on them.
 
 ## Custom operations
 
