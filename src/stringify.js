@@ -53,9 +53,6 @@ const CIRCULAR = 'Cannot stringify a circular reference when `references` is `fa
 const THENABLE = 'Cannot stringify a Promise or thenable — use stringifyAsync instead';
 const PROTO = 'Cannot stringify objects with __proto__ keys';
 
-/** @type {Map<string, number>} */
-const temporal_index = /* @__PURE__ */ new Map(TEMPORAL_TYPES.map((name, i) => [name, i]));
-
 function noop() {}
 
 /**
@@ -204,8 +201,9 @@ function writer(value, reducers, options, async) {
 		if (failing) {
 			failing = false;
 
+			const inner = trail.slice();
 			const keys = path_to_root(current);
-			for (let i = trail.length - 1; i >= 0; i -= 1) keys.push(trail[i]);
+			for (let i = inner.length - 1; i >= 0; i -= 1) keys.push(inner[i]);
 
 			e.path = format_path(keys, (key) => {
 				const type = ops.typeOf(key);
@@ -218,8 +216,14 @@ function writer(value, reducers, options, async) {
 		return e;
 	}
 
+	// the promise `path_to_root` is looking for, while it looks
+	/** @type {any} */
+	let target;
+
 	/**
-	 * The path from the main root to the promise whose result is root `id`
+	 * The path from the main root to the promise whose result is root `id`.
+	 * The root the promise was found in is walked again, up to the promise,
+	 * which throws there, so its path is collected as an error's would be
 	 * @param {number} id
 	 * @returns {any[]}
 	 */
@@ -228,63 +232,23 @@ function writer(value, reducers, options, async) {
 
 		const parent = promise_roots[id];
 		const keys = path_to_root(parent);
-		locate(root_values[parent], ops.identify(promise_values[id]), keys, new Set());
+
+		target = ops.identify(promise_values[id]);
+		seen.clear();
+		seen_strings.clear();
+		stack.length = 0;
+
+		try {
+			w(root_values[parent]);
+		} catch {
+			// the promise was found
+		}
+
+		target = undefined;
+		failing = false;
+		for (let i = trail.length - 1; i >= 0; i -= 1) keys.push(trail[i]);
 
 		return keys;
-	}
-
-	/**
-	 * Walks `thing` again, as `w` did, looking for the object whose identity
-	 * is `target`, and adds the keys on the way to it to `keys`. Only used once
-	 * something has failed, so it can afford to be slow
-	 * @param {any} thing
-	 * @param {any} target
-	 * @param {any[]} keys
-	 * @param {Set<any>} visited
-	 * @returns {boolean}
-	 */
-	function locate(thing, target, keys, visited) {
-		if (ops.typeOf(thing) !== 'object') return false;
-
-		const id = ops.identify(thing);
-		if (id === target) return true;
-		if (visited.has(id)) return false;
-		visited.add(id);
-
-		/** @param {any} key @param {any} child */
-		const at = (key, child) => {
-			keys.push(key);
-			if (locate(child, target, keys, visited)) return true;
-			keys.pop();
-			return false;
-		};
-
-		for (let i = 0; i < custom.length; i += 1) {
-			const payload = custom[i].fn(thing);
-			if (payload) return locate(payload, target, keys, visited);
-		}
-
-		const tag = ops.tagOf(thing);
-
-		if (tag === 'Array') {
-			for (const key of ops.indicesOf(thing)) if (at(+key, ops.get(thing, key))) return true;
-		} else if (tag === 'Map') {
-			for (const [key, value] of ops.entriesOf(thing)) {
-				keys.push(MAP_KEY);
-				if (at(key, key) || at(key, value)) return true;
-				keys.pop();
-			}
-		} else if (tag === 'Set') {
-			for (const value of ops.valuesOf(thing))
-				if (locate(value, target, keys, visited)) return true;
-		} else if (tag === 'Object') {
-			const shape = ops.shapeOf(thing);
-			if (shape.kind !== 'not-plain') {
-				for (const key of shape.keys) if (at(key, ops.get(thing, key))) return true;
-			}
-		}
-
-		return false;
 	}
 
 	/** @param {number} n */
@@ -315,6 +279,13 @@ function writer(value, reducers, options, async) {
 	 * @param {any} id
 	 */
 	function promise(thing, id) {
+		if (target !== undefined) {
+			if (id !== target) return null;
+			failing = true;
+			trail.length = 0;
+			throw target;
+		}
+
 		if (references) {
 			const known = promise_ids?.get(id);
 			if (known !== undefined) return '$P' + known;
@@ -544,15 +515,7 @@ function writer(value, reducers, options, async) {
 
 			const child = thing[key];
 
-			/** @type {any} */
-			let replaced;
-
-			try {
-				replaced = w(child);
-			} catch (e) {
-				if (failing) trail.push(key);
-				throw e;
-			}
+			const replaced = at(key, child);
 
 			if (replaced !== child) {
 				if (out === thing) out = { ...thing };
@@ -776,9 +739,9 @@ function writer(value, reducers, options, async) {
 						break;
 					}
 
-					const temporal = temporal_index.get(tag);
+					const temporal = TEMPORAL_TYPES.indexOf(tag);
 
-					if (temporal !== undefined) {
+					if (temporal !== -1) {
 						out = '$T' + temporal + ops.toStringValue(thing);
 						break;
 					}

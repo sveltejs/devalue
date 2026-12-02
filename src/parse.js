@@ -177,25 +177,6 @@ function revive(payload, revivers, options, copy) {
 	}
 
 	/**
-	 * The root that a reference such as `"$R3:12"` names, which here is what
-	 * promise 3 resolved to. undefined if there is no such root
-	 * @param {string} s
-	 */
-	function named_root(s) {
-		const colon = s.indexOf(':', 2);
-		return colon === -1 || roots === null ? undefined : roots.get(digits(s, 2, colon));
-	}
-
-	/**
-	 * The number of the value that a reference such as `"$R3:12"` names
-	 * within its root, which here is 12. -1 if it isn't a number
-	 * @param {string} s
-	 */
-	function named_index(s) {
-		return digits(s, s.indexOf(':', 2) + 1, s.length);
-	}
-
-	/**
 	 * @param {string} s
 	 * @returns {any}
 	 */
@@ -204,10 +185,11 @@ function revive(payload, revivers, options, copy) {
 
 		if (n === -1) {
 			// not a plain number, so it has to be "$R3:12", a value in another root
-			const target = named_root(s);
+			const colon = s.indexOf(':', 2);
+			const target = colon === -1 || roots === null ? undefined : roots.get(digits(s, 2, colon));
 			if (target === undefined) invalid();
 
-			const i = named_index(s);
+			const i = digits(s, colon + 1, s.length);
 			if (i === -1 || i >= target.length) invalid();
 
 			return target[i];
