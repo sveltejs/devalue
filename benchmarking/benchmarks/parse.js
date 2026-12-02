@@ -47,5 +47,5 @@ export default [
 		1000
 	),
 	benchmark('2000 custom values', vectors, 50, true),
-	benchmark('2000 refs to 200 custom values', shared_vectors, 50, true)
+	benchmark('2000 refs, 200 custom values', shared_vectors, 50, true)
 ];

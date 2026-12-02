@@ -66,6 +66,6 @@ export default [
 	),
 	benchmark('repeated long strings', Array(1000).fill('x'.repeat(256)), 200),
 	benchmark('2000 custom values', vectors, 50, reducers),
-	benchmark('2000 refs to 200 custom values', shared_vectors, 50, reducers),
+	benchmark('2000 refs, 200 custom values', shared_vectors, 50, reducers),
 	benchmark('sparse array', sparse, 20000)
 ];
