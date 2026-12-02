@@ -580,6 +580,7 @@ function writer(value, reducers, options, async) {
 					out = '$Q' + ops.toStringValue(thing);
 					break;
 
+				// `error` throws, so this doesn't fall through
 				case 'RegExp':
 					error(`Cannot stringify a RegExp`, thing);
 
