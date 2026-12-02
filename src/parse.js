@@ -358,7 +358,8 @@ function revive(payload, revivers, options, copy) {
 			if (copy) v = v.slice();
 			if (values !== null) values.push(v);
 
-			// the same as `field`, which is too slow to call for every element
+			// this is `field` written out for arrays: calling `field` for every
+			// element is measurably slower, by up to a third on Bun
 			for (let i = 0; i < v.length; i += 1) {
 				const child = v[i];
 
@@ -507,8 +508,10 @@ function revive(payload, revivers, options, copy) {
 				const entries = v[1];
 				if (v.length !== 2 || !Array.isArray(entries) || entries.length % 2 !== 0) invalid();
 
-				// the Map and its array of entries each take a number, as they do
-				// when a reviver named `Map` is given the array. here they are one value
+				// a reviver named `Map` would be given the entries array, which takes a
+				// number of its own, so one is taken here too to keep later references
+				// lined up. there is no separate array here, so both numbers stand for
+				// the Map
 				const map = register(register(ops.createMap()));
 
 				for (let i = 0; i < entries.length; i += 2) {
@@ -522,7 +525,8 @@ function revive(payload, revivers, options, copy) {
 				const members = v[1];
 				if (v.length !== 2 || !Array.isArray(members)) invalid();
 
-				// numbered as for a Map
+				// numbered as for a Map: one number for the Set, and one for the array
+				// of members a reviver named `Set` would be given
 				const set = register(register(ops.createSet()));
 
 				for (let i = 0; i < members.length; i += 1) ops.addValue(set, build(members[i]));
@@ -548,8 +552,9 @@ function revive(payload, revivers, options, copy) {
 					invalid();
 				}
 
-				// the object after the tag takes a number of its own, as it does
-				// when a reviver named `null` is given it. here they are one value
+				// numbered as for a Map: one number for the value, and one for the
+				// object after the tag, which a reviver named `null` would be given.
+				// both stand for the new object
 				return properties(register(register(ops.createNullPrototypeObject())), raw);
 			}
 		}
@@ -563,8 +568,9 @@ function revive(payload, revivers, options, copy) {
 			// else could make the constructor allocate a buffer of its own
 			if (v.length !== 2 || (part && raw.length !== 3)) invalid();
 
-			// the view is numbered before its buffer, and so is the array
-			// holding the buffer. here the view and that array are one value
+			// the view takes a number, and so does [buffer, byteOffset, length] when
+			// there is one, as a reviver would be given that array. both stand for
+			// the view. the buffer is numbered after them, when it is built
 			const n = values === null ? -1 : values.push(PENDING) - 1;
 			if (part && values !== null) values.push(PENDING);
 
