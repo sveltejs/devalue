@@ -748,9 +748,7 @@ function writer(value, reducers, options, async) {
 
 					const shape = ops.shapeOf(thing);
 
-					if (shape.kind === 'not-plain') {
-						error(`Cannot stringify arbitrary non-POJOs`, thing);
-					}
+					if (shape.kind === 'not-plain') error(`Cannot stringify arbitrary non-POJOs`, thing);
 
 					// what follows the tag in a tagged array is numbered like any
 					// other value, so the object in ["$:null", {...}] takes a number

@@ -510,8 +510,7 @@ function revive(payload, revivers, options, copy) {
 				const map = register(register(ops.createMap()));
 
 				for (let i = 0; i < entries.length; i += 2) {
-					const key = build(entries[i]);
-					ops.addEntry(map, key, build(entries[i + 1]));
+					ops.addEntry(map, build(entries[i]), build(entries[i + 1]));
 				}
 
 				return map;
@@ -524,9 +523,7 @@ function revive(payload, revivers, options, copy) {
 				// numbered as for a Map
 				const set = register(register(ops.createSet()));
 
-				for (let i = 0; i < members.length; i += 1) {
-					ops.addValue(set, build(members[i]));
-				}
+				for (let i = 0; i < members.length; i += 1) ops.addValue(set, build(members[i]));
 
 				return set;
 			}
@@ -549,13 +546,9 @@ function revive(payload, revivers, options, copy) {
 					invalid();
 				}
 
-				const out = register(ops.createNullPrototypeObject());
-
 				// the object after the tag takes a number of its own, as it does
 				// when a reviver named `null` is given it. here they are one value
-				register(out);
-
-				return properties(out, raw);
+				return properties(register(register(ops.createNullPrototypeObject())), raw);
 			}
 		}
 
@@ -609,9 +602,7 @@ function revive(payload, revivers, options, copy) {
 
 		const result = build(raw);
 
-		if (graph && roots !== null) {
-			roots.set(id, /** @type {any[]} */ (values));
-		}
+		if (graph && roots !== null) roots.set(id, /** @type {any[]} */ (values));
 
 		return result;
 	}
