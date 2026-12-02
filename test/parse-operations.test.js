@@ -179,37 +179,6 @@ describe('parse operations option', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Sparse array DoS protection is preserved through the operation boundary
-// ---------------------------------------------------------------------------
-
-describe('sparse arrays', () => {
-	test('createSparseArray produces the declared length without eager allocation', () => {
-		// A tiny payload declaring a huge length must not allocate.
-		const revived = unflatten(['$S', 50_000_000, 3, 'x']);
-
-		expect(revived.length).toEqual(50_000_000);
-		expect(revived[3]).toEqual('x');
-		expect(Object.keys(revived)).toEqual(['3']);
-	});
-
-	test('createSparseArray override receives the declared length', () => {
-		/** @type {number[]} */
-		const lengths = [];
-
-		unflatten(['$S', 1234, 3, 'x'], undefined, {
-			operations: {
-				createSparseArray(length) {
-					lengths.push(length);
-					return defaultParseOperations.createSparseArray(length);
-				}
-			}
-		});
-
-		expect(lengths).toEqual([1234]);
-	});
-});
-
-// ---------------------------------------------------------------------------
 // Revived view backing buffers
 // ---------------------------------------------------------------------------
 
@@ -422,7 +391,7 @@ describe('cross-realm operations', () => {
 	function realm_operations(context) {
 		const intrinsics = vm.runInContext(
 			`({
-				Date, RegExp, Set, Map, Object, Array,
+				Date, Set, Map, Object, Array,
 				createObject: () => ({}),
 				createNullPrototypeObject: () => Object.create(null)
 			})`,
@@ -431,7 +400,6 @@ describe('cross-realm operations', () => {
 
 		return {
 			fromTime: (time) => new intrinsics.Date(time),
-			fromRegExpInfo: (source, flags) => new intrinsics.RegExp(source, flags),
 			createSet: () => new intrinsics.Set(),
 			createMap: () => new intrinsics.Map(),
 			createObject: () => intrinsics.createObject(),
@@ -457,7 +425,6 @@ describe('cross-realm operations', () => {
 
 		const value = {
 			when: new Date(1700000000000),
-			pattern: /ab+c/gi,
 			set: new Set([1, 2]),
 			map: new Map([['k', 'v']]),
 			list: [1, 2, 3],
@@ -468,8 +435,6 @@ describe('cross-realm operations', () => {
 
 		// Correct values...
 		expect(revived.when.toISOString()).toEqual('2023-11-14T22:13:20.000Z');
-		expect(revived.pattern.source).toEqual('ab+c');
-		expect(revived.pattern.flags).toEqual('gi');
 		expect([...revived.set]).toEqual([1, 2]);
 		// entries are flattened to primitives: the inner arrays belong to the
 		// other realm, so a structural comparison would fail on the prototype
@@ -486,7 +451,6 @@ describe('cross-realm operations', () => {
 		expect(
 			vm.runInContext(
 				`probe.when instanceof Date &&
-				 probe.pattern instanceof RegExp &&
 				 probe.set instanceof Set &&
 				 probe.map instanceof Map &&
 				 Array.isArray(probe.list) &&
@@ -568,12 +532,10 @@ describe('tripwire parse operations', () => {
 		fromTime: (time) => tripwire(new Date(time)),
 		fromStringValue: (tag, text) => tripwire(defaultParseOperations.fromStringValue(tag, text)),
 		fromArrayBuffer: (buffer) => tripwire(buffer),
-		fromRegExpInfo: (source, flags) => tripwire(new RegExp(source, flags)),
 		fromViewInfo: (tag, buffer, byteOffset, length) =>
 			tripwire(defaultParseOperations.fromViewInfo(tag, untrip(buffer), byteOffset, length)),
 		box: (value) => tripwire(Object(untrip(value))),
 		createArray: (length) => tripwire(new Array(length)),
-		createSparseArray: (length) => tripwire(defaultParseOperations.createSparseArray(length)),
 		createObject: () => tripwire({}),
 		createNullPrototypeObject: () => tripwire(Object.create(null)),
 		createSet: () => tripwire(new Set()),
@@ -599,12 +561,10 @@ describe('tripwire parse operations', () => {
 			date: new Date(1700000000000),
 			url: new URL('https://example.com/path?q=1'),
 			temporal: Temporal.Instant.from('2023-11-14T22:13:20Z'),
-			regexp: /ab+c/gi,
 			buffer: new Uint8Array([1, 2, 3, 4]).buffer,
 			view: new Uint8Array([5, 6, 7, 8]),
 			boxed: new Number(42),
-			array: [shared, , cyclic],
-			sparse: Object.assign(new Array(1000), { 999: shared }),
+			array: [shared, 1, cyclic],
 			object: { shared },
 			null_object: Object.assign(Object.create(null), { shared }),
 			set: new Set([shared]),
@@ -616,8 +576,6 @@ describe('tripwire parse operations', () => {
 
 		expect(root.object.shared).toBe(root.array[0]);
 		expect(root.array[2].self).toBe(root.array[2]);
-		expect(root.sparse.length).toEqual(1000);
-		expect(root.sparse[999]).toBe(root.array[0]);
 	});
 });
 
@@ -645,14 +603,12 @@ const raw = (handle) => /** @type {Handle} */ (handle).value;
 const handle_operations = {
 	fromPrimitive: (primitive) => h(primitive),
 	fromTime: (time) => h(new Date(time)),
-	fromRegExpInfo: (source, flags) => h(new RegExp(source, flags)),
 	fromStringValue: (tag, text) => h(defaultParseOperations.fromStringValue(tag, text)),
 	box: (value) => h(Object(raw(value))),
 	fromArrayBuffer: (buffer) => h(buffer),
 	fromViewInfo: (tag, buffer, byteOffset, length) =>
 		h(defaultParseOperations.fromViewInfo(tag, raw(buffer), byteOffset, length)),
 	createArray: (length) => h(new Array(length)),
-	createSparseArray: (length) => h(defaultParseOperations.createSparseArray(length)),
 
 	createObject: () => h({}),
 	createNullPrototypeObject: () => h(Object.create(null)),
@@ -697,13 +653,10 @@ describe('handle-based parse operations', () => {
 		assert_round_trip({ a: 1, nested: { b: [2, 3] } });
 		assert_round_trip([1, 'two', { three: 3 }]);
 		assert_round_trip(new Date(1700000000000));
-		assert_round_trip(/ab+c/gi);
 		assert_round_trip(new Map([['k', { v: 1 }]]));
 		assert_round_trip(new Set([1, 2, 3]));
 		assert_round_trip(new URL('https://example.com/path?q=1'));
 		assert_round_trip(new URLSearchParams('a=1&b=2'));
-		// eslint-disable-next-line no-sparse-arrays
-		assert_round_trip([1, , 3]);
 		assert_round_trip(Object.assign(Object.create(null), { x: 1 }));
 		assert_round_trip(new Number(42));
 		assert_round_trip(Temporal.Instant.from('2023-11-14T22:13:20Z'));
@@ -781,7 +734,6 @@ describe('handle-based parse operations', () => {
 			timeOf: (handle) => defaultStringifyOperations.timeOf(raw(handle)),
 			lengthOf: (handle) => raw(handle).length,
 			hasOwn: (handle, key) => Object.hasOwn(raw(handle), key),
-			indicesOf: (handle) => defaultStringifyOperations.indicesOf(raw(handle)),
 			shapeOf: (handle) => defaultStringifyOperations.shapeOf(raw(handle)),
 			get: (handle, key) => h(raw(handle)[key])
 		};
