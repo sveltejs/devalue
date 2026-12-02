@@ -112,9 +112,10 @@ function revive(payload, revivers, options, copy) {
 	// one entry for each promise, by its number in "$P3". `placed` is whether
 	// the promise has been put into the value, and `settled` whether it has
 	// been resolved with its result. one that never settles is an error, since
-	// whoever awaits it would wait forever
-	/** @type {Map<number, { promise: any, resolve: (value: any) => void, placed: boolean, settled: boolean }>} */
-	const promises = sections === null ? /** @type {any} */ (null) : new Map();
+	// whoever awaits it would wait forever. created when the first one is met
+	/** @typedef {{ promise: any, resolve: (value: any) => void, placed: boolean, settled: boolean }} PromiseEntry */
+	// typed in full, so that the check at the end isn't narrowed to `null`
+	let promises = /** @type {Map<number, PromiseEntry> | null} */ (null);
 
 	// `for in` is faster than `Object.keys`, but it also visits enumerable keys
 	// that someone added to Object.prototype, so it is only used if there are none.
@@ -205,6 +206,7 @@ function revive(payload, revivers, options, copy) {
 
 	/** @param {number} id */
 	function promise_entry(id) {
+		promises ??= new Map();
 		let entry = promises.get(id);
 
 		if (entry === undefined) {
@@ -641,7 +643,7 @@ function revive(payload, revivers, options, copy) {
 	}
 
 	// a promise with nothing to resolve it would never settle
-	for (const entry of promises.values()) if (!entry.settled) invalid();
+	if (promises !== null) for (const entry of promises.values()) if (!entry.settled) invalid();
 
 	return result;
 }

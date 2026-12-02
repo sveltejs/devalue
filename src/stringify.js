@@ -124,20 +124,13 @@ function writer(value, reducers, options, async) {
 	let start = 0;
 	let is_wrapped = false;
 
-	// one entry for each root that has been written, in the order they
-	// were: the main root, then what each promise resolved to. only a value with
-	// promises has more than one, so `stringify` does without these
-	/** @type {string[]} */
-	const texts = async ? [] : /** @type {any} */ (null);
-
-	/** @type {number[]} */
-	const ids = async ? [] : /** @type {any} */ (null);
-
-	/** @type {number[]} */
-	const starts = async ? [] : /** @type {any} */ (null);
-
-	/** @type {boolean[]} */
-	const wrapped = async ? [] : /** @type {any} */ (null);
+	// one entry for each root that has been written, in the order they were:
+	// the main root, then what each promise resolved to. `stringify` writes its
+	// one root with `only` and never adds an entry. for each, its text, the
+	// number of its promise (0 for the main root), `count` when it began, and
+	// whether any of its values is referred to
+	/** @type {Array<{ text: string, id: number, start: number, wrapped: boolean }>} */
+	const roots = [];
 
 	// the promises found so far, and how many have yet to settle
 	let promises = 0;
@@ -260,16 +253,17 @@ function writer(value, reducers, options, async) {
 
 		// the value is in an earlier root: the last one that starts at or before `n`
 		let low = 0;
-		let high = starts.length - 1;
+		let high = roots.length - 1;
 
 		while (low < high) {
 			const middle = (low + high + 1) >> 1;
-			if (starts[middle] <= n) low = middle;
+			if (roots[middle].start <= n) low = middle;
 			else high = middle - 1;
 		}
 
-		wrapped[low] = true;
-		return '$R' + ids[low] + ':' + (n - starts[low]);
+		const root = roots[low];
+		root.wrapped = true;
+		return '$R' + root.id + ':' + (n - root.start);
 	}
 
 	/**
@@ -351,10 +345,7 @@ function writer(value, reducers, options, async) {
 			throw fail(e);
 		}
 
-		texts.push(text);
-		ids.push(id);
-		starts.push(start);
-		wrapped.push(is_wrapped);
+		roots.push({ text, id, start, wrapped: is_wrapped });
 	}
 
 	/**
@@ -767,15 +758,14 @@ function writer(value, reducers, options, async) {
 	}
 
 	function finish() {
-		let out = wrapped[0] ? '["$G",' + texts[0] + ']' : texts[0];
+		/** @param {{ text: string, wrapped: boolean }} root */
+		const wrap = (root) => (root.wrapped ? '["$G",' + root.text + ']' : root.text);
 
-		if (texts.length > 1) {
+		let out = wrap(roots[0]);
+
+		if (roots.length > 1) {
 			out = '["$A",' + out;
-
-			for (let i = 1; i < texts.length; i += 1) {
-				out += ',' + ids[i] + ',' + (wrapped[i] ? '["$G",' + texts[i] + ']' : texts[i]);
-			}
-
+			for (let i = 1; i < roots.length; i += 1) out += ',' + roots[i].id + ',' + wrap(roots[i]);
 			out += ']';
 		}
 
