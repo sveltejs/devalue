@@ -627,11 +627,6 @@ function revive(payload, revivers, options, copy) {
 			raw = raw[1];
 		}
 
-		// a promise never resolves to a promise. one resolved with itself
-		// rejects with nobody watching, and two resolved with each other
-		// never settle
-		if (id !== 0 && typeof raw === 'string' && raw.startsWith('$P')) invalid();
-
 		values = graph ? [] : null;
 		unrevived = null;
 
@@ -658,7 +653,18 @@ function revive(payload, revivers, options, copy) {
 		const value = read(sections[i + 1], id);
 		const entry = promise_entry(id);
 
-		if (value === entry.promise) invalid();
+		// a promise never resolves to a promise, or anything else with a `then`
+		// method: resolving it with one waits for that one instead. so one
+		// resolved with itself would reject with nobody watching, and two
+		// resolved with each other would never settle, however they were
+		// written, bare or through a box or a reviver
+		if (
+			value !== null &&
+			(typeof value === 'object' || typeof value === 'function') &&
+			typeof value.then === 'function'
+		) {
+			invalid();
+		}
 
 		if (!entry.settled) {
 			entry.settled = true;

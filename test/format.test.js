@@ -531,6 +531,9 @@ describe('stringifyAsync', () => {
 			'["$A","$P1",1,"$P1"]',
 			'["$A","$P1",1,"$P2",2,"$P1"]',
 			'["$A","$P1",1,["$G","$P1"]]',
+			// through a box: `Object()` of a promise is the promise itself
+			'["$A","$P1",1,["$:Object","$P1"]]',
+			'["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]',
 			// a promise where there are none
 			'"$P1"',
 			'["$P1"]',
@@ -574,8 +577,13 @@ describe('stringifyAsync', () => {
 			);
 		});
 
-		test('a reviver cannot resolve a promise with itself', () => {
-			expect(() => read('["$A","$P1",1,["$:Same","$P1"]]', { Same: (value) => value })).toThrow(
+		test('a reviver cannot resolve a promise with a promise', () => {
+			const revivers = { Same: (value) => value };
+			expect(() => read('["$A","$P1",1,["$:Same","$P1"]]', revivers)).toThrow('Invalid input');
+			expect(() => read('["$A","$P1",1,["$:Same","$P2"],2,["$:Same","$P1"]]', revivers)).toThrow(
+				'Invalid input'
+			);
+			expect(() => read('["$A","$P1",1,["$:Then",0]]', { Then: () => ({ then() {} }) })).toThrow(
 				'Invalid input'
 			);
 		});
