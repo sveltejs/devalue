@@ -254,6 +254,16 @@ const fixtures = {
 				expect(value[1]).toBe('b');
 			}
 		},
+		{
+			name: 'Array (sparse, after other values)',
+			value: [{ a: 1 }, new Set([1]), , 2],
+			js: '[{a:1},new Set([1]),,2]',
+			json: `[[1,3,${consts.HOLE},4],{"a":2},1,["Set",2],2]`,
+			validate: (value) => {
+				expect(value.length).toBe(4);
+				expect(Object.keys(value)).toEqual(['0', '1', '3']);
+			}
+		},
 		((arr) => {
 			arr[1000000] = 'x';
 			return {
@@ -1154,6 +1164,64 @@ async function catch_async_error(fn) {
 
 	expect.unreachable('expected operation to reject');
 }
+
+test('uneval: serializes containers whose text is assembled in several chunks', () => {
+	const numbers = Array.from({ length: 2000 }, (_, i) => i);
+	const entries = Array.from({ length: 1000 }, (_, i) => [`key${i}`, i]);
+
+	const value = {
+		a: 1,
+		big: numbers.slice(),
+		b: 2,
+		wide: Object.fromEntries(entries),
+		list: [1, numbers.slice(), 2]
+	};
+
+	const list = numbers.join(',');
+	const wide = entries.map(([key, value]) => `${key}:${value}`).join(',');
+
+	expect(uneval(value)).toBe(`{a:1,big:[${list}],b:2,wide:{${wide}},list:[1,[${list}],2]}`);
+});
+
+test('uneval: hoists values first serialized before the single pass stopped', () => {
+	const shared = { s: 1 };
+	expect(uneval({ a: { x: shared }, m: new Map([[1, shared]]) })).toBe(
+		'(function(){let a={};a.s=1;return {a:{x:a},m:new Map([[1,a]])}}())'
+	);
+
+	const long = 'x'.repeat(130);
+	expect(uneval({ a: [long], m: new Map(), b: long })).toBe(
+		`(function(){let a="${long}";return {a:[a],m:new Map([]),b:a}}())`
+	);
+});
+
+test('uneval: calls the replacer once per object', () => {
+	const value = { a: { b: 1 }, c: [new Map(), { d: 1 }], e: new Set([{ f: 1 }]) };
+	/** @type {any[]} */
+	const calls = [];
+	uneval(value, (thing) => {
+		calls.push(thing);
+	});
+
+	expect(calls).toEqual([value, value.a, value.c, value.c[0], value.c[1], value.e, { f: 1 }]);
+	expect(new Set(calls).size).toBe(calls.length);
+});
+
+test('uneval: handles a replacer that changes a container the single pass stopped in', () => {
+	const object = { a: 1, m: new Map(), z: 2 };
+	expect(
+		uneval(object, (thing) => {
+			if (thing instanceof Map) delete (/** @type {any} */ (object).a);
+		})
+	).toBe('{m:new Map([]),z:2}');
+
+	const array = [1, new Map(), 2];
+	expect(
+		uneval(array, (thing) => {
+			if (thing instanceof Map) array.shift();
+		})
+	).toBe('[new Map([]),2]');
+});
 
 describe.each(Object.entries(fixtures))('uneval: %s', (name, tests) => {
 	test.each(tests.map((t) => [t.name, t]))('%s', (_name, t) => {

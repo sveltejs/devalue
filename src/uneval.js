@@ -28,11 +28,20 @@ const MIN_STRING_LENGTH = 128;
  * @param {UnevalReplacer} [replacer]
  */
 export function uneval(value, replacer) {
+	// Acyclic trees of JSON.stringify-able data need no reference counting,
+	// so try to serialize them in a single pass first. If that pass meets anything
+	// else, the general algorithm below takes over from where it stopped.
+	const plain = new PlainSerializer(replacer);
+	const result = plain.serialize(value);
+	if (result !== null) return result;
+
 	/** @type {Map<any, string>} */
 	const names = new Map();
 	const reserved = new Set();
 	const templates = new Set();
-	const seen = new Set();
+	// everything the fast pass visited has been seen exactly once. Things
+	// visited from here on are added with an id of -1
+	const visited = plain.ids;
 
 	// the path to the value being walked, recorded as-is and only formatted
 	// by `error` — see `format_path`
@@ -77,15 +86,17 @@ export function uneval(value, replacer) {
 	/** @param {any} thing */
 	function walk(thing) {
 		if (!is_primitive(thing)) {
-			if (seen.has(thing)) {
+			if (visited.has(thing)) {
 				if (!names.has(thing)) names.set(thing, '');
 				return;
 			}
 
-			seen.add(thing);
+			visited.set(thing, -1);
 
 			if (replacer) {
-				const fragment = replacer(thing, js);
+				const fragment = plain.replaced.has(thing)
+					? plain.replaced.get(thing)
+					: replacer(thing, js);
 
 				if (fragment) {
 					const source = JavaScriptSource.from(fragment);
@@ -202,7 +213,48 @@ export function uneval(value, replacer) {
 		}
 	}
 
-	walk(value);
+	for (const string of plain.long_strings) {
+		(primitive_counts ??= new Map()).set(string, 1);
+	}
+
+	const { frames } = plain;
+
+	if (frames.length === 0) {
+		walk(value);
+	} else {
+		// walk what the fast pass didn't reach in each container it stopped inside
+		for (let i = frames.length - 1; i >= 0; i -= 1) keys.push(frames[i].key);
+
+		for (let i = 0; i < frames.length; i += 1) {
+			keys.pop();
+			const { thing, index } = frames[i];
+			// the fast pass never started the innermost frame's current child,
+			// whereas the outer frames' current children are the inner frames
+			const start = i === 0 ? index : index + 1;
+
+			if (Array.isArray(thing)) {
+				for (const key of valid_array_indices(thing)) {
+					const index = +key;
+					if (index < start) continue;
+					keys.push(index);
+					walk(thing[index]);
+					keys.pop();
+				}
+			} else {
+				const object_keys = frames[i].keys;
+				for (let j = start; j < object_keys.length; j += 1) {
+					const key = object_keys[j];
+					if (key === '__proto__') {
+						error(`Cannot stringify objects with __proto__ keys`, thing);
+					}
+
+					keys.push(key);
+					walk(thing[key]);
+					keys.pop();
+				}
+			}
+		}
+	}
 
 	let name_index = 0;
 	function next_name() {
@@ -225,8 +277,7 @@ export function uneval(value, replacer) {
 		}
 	}
 
-	// Reuse the traversal set to track declarations during serialization.
-	seen.clear();
+	const seen = new Set();
 	const inlining = custom.size > 0 ? new Set() : null;
 
 	/** @type {Map<any, () => void>} */
@@ -358,6 +409,9 @@ export function uneval(value, replacer) {
 		if (source) {
 			return source.render(stringify);
 		}
+
+		const id = /** @type {number} */ (visited.get(thing));
+		if (id >= 0 && texts[id] !== undefined && is_reusable(id, ends[id])) return texts[id];
 
 		const type = get_type(thing);
 
@@ -548,6 +602,31 @@ export function uneval(value, replacer) {
 		}
 	}
 
+	// Things inside an object have ids between its own and its `end`, so its text is reusable
+	// if none of them has been named since. `named[id]` counts named things with smaller ids
+	const { texts, ends, count } = plain;
+	/** @type {Uint32Array | null} */
+	let named = null;
+
+	if (names.size > 0 && count > 0) {
+		named = new Uint32Array(count + 1);
+
+		for (const thing of names.keys()) {
+			const id = visited.get(thing);
+			if (id !== undefined && id >= 0) named[id + 1] = 1;
+		}
+
+		for (let i = 1; i <= count; i += 1) named[i] += named[i - 1];
+	}
+
+	/**
+	 * @param {number} start
+	 * @param {number} end
+	 */
+	function is_reusable(start, end) {
+		return named === null || named[end] === named[start];
+	}
+
 	const str = stringify(value);
 
 	if (statements.length === 0) {
@@ -555,6 +634,223 @@ export function uneval(value, replacer) {
 	}
 
 	return `(function(){${statements.join(';')};return ${str}}())`;
+}
+
+// Text is flattened once this much of it has accumulated. See `#flatten`
+const CHUNK_LENGTH = 4096;
+
+/**
+ * Serializes acyclic trees of plain objects, dense arrays, dates and primitives in one pass.
+ * `serialize` returns `null` at anything else, leaving what the general algorithm needs to resume
+ */
+class PlainSerializer {
+	/** @type {Map<any, any>} What the replacer returned for each object, so it's never called twice */
+	replaced = new Map();
+
+	/** @type {Map<any, number>} Each object and long string visited, numbered in visiting order */
+	ids = new Map();
+
+	count = 0;
+
+	/** @type {string[]} The text of each array and object visited in full, by id */
+	texts = [];
+
+	/** @type {number[]} For each of those, `count` once its contents had been visited */
+	ends = [];
+
+	/** @type {string[]} */
+	long_strings = [];
+
+	/**
+	 * The containers the pass stopped inside, innermost first, with the index and key of the
+	 * child it was on, and an object's keys as read (a replacer may change them later)
+	 * @type {Array<{ thing: any, index: number, key: string | number, keys?: any }>}
+	 */
+	frames = [];
+
+	/** @type {Map<string, string>} `key:` as written at the start of an object */
+	#first_keys = new Map();
+
+	/** @type {Map<string, string>} `,key:` as written anywhere else */
+	#keys = new Map();
+
+	#replacer;
+
+	#ok = true;
+
+	#read = 0;
+
+	/** @param {UnevalReplacer | undefined} replacer */
+	constructor(replacer) {
+		this.#replacer = replacer;
+	}
+
+	/** @param {any} value @returns {string | null} */
+	serialize(value) {
+		const result = this.#serialize(value);
+		return this.#ok ? result : null;
+	}
+
+	/** @param {any} thing @returns {string} */
+	#serialize(thing) {
+		const ids = this.ids;
+
+		switch (typeof thing) {
+			case 'string':
+				if (thing.length >= MIN_STRING_LENGTH) {
+					// a long string that appears more than once may need to be hoisted
+					if (ids.has(thing)) return this.#bail();
+					ids.set(thing, this.count++);
+					this.long_strings.push(thing);
+				}
+
+				return stringify_string(thing);
+
+			case 'number':
+			case 'boolean':
+			case 'undefined':
+				return stringify_primitive(thing);
+
+			case 'object':
+				break;
+
+			default:
+				return this.#bail();
+		}
+
+		if (thing === null) return 'null';
+
+		if (ids.has(thing)) return this.#bail();
+		const id = this.count++;
+		ids.set(thing, id);
+
+		if (this.#replacer) {
+			const fragment = this.#replacer(thing, js);
+			this.replaced.set(thing, fragment);
+
+			if (fragment !== undefined && fragment !== null && fragment !== false) {
+				return this.#bail_at(thing);
+			}
+		}
+
+		const proto = Object.getPrototypeOf(thing);
+
+		if (proto === Array.prototype) {
+			let result = '[';
+			// text that has yet to be flattened and added to `result`
+			let chunk = '';
+
+			for (let i = 0; i < thing.length; i += 1) {
+				const element = thing[i];
+				// holes are serialized differently to `undefined`
+				if (element === undefined && !(i in thing)) {
+					this.frames.push({ thing, index: i, key: i });
+					return this.#bail();
+				}
+
+				if (i > 0) chunk += ',';
+				const text = this.#serialize(element);
+
+				if (!this.#ok) {
+					this.frames.push({ thing, index: i, key: i });
+					return '';
+				}
+
+				if (text.length >= CHUNK_LENGTH) {
+					// already in chunks of its own
+					result += chunk;
+					result += text;
+					chunk = '';
+				} else {
+					chunk += text;
+
+					if (chunk.length >= CHUNK_LENGTH) {
+						result += this.#flatten(chunk);
+						chunk = '';
+					}
+				}
+			}
+
+			this.ends[id] = this.count;
+			return (this.texts[id] = result + chunk + ']');
+		}
+
+		if (proto === Date.prototype) {
+			// `Object.create(Date.prototype)` is not a date
+			if (Object.prototype.toString.call(thing) !== '[object Date]') return this.#bail_at(thing);
+			return `new Date(${thing.getTime()})`;
+		}
+
+		if (proto !== Object.prototype || Object.getOwnPropertySymbols(thing).length > 0) {
+			return this.#bail_at(thing);
+		}
+
+		const keys = Object.keys(thing);
+		let result = '{';
+		let chunk = '';
+
+		for (let i = 0; i < keys.length; i += 1) {
+			const key = keys[i];
+
+			if (key === '__proto__') {
+				this.frames.push({ thing, index: i, key, keys });
+				return this.#bail();
+			}
+
+			const prefixes = i > 0 ? this.#keys : this.#first_keys;
+			let prefix = prefixes.get(key);
+
+			if (prefix === undefined) {
+				prefixes.set(key, (prefix = `${i > 0 ? ',' : ''}${safe_key(key)}:`));
+			}
+
+			chunk += prefix;
+			const text = this.#serialize(thing[key]);
+
+			if (!this.#ok) {
+				this.frames.push({ thing, index: i, key, keys });
+				return '';
+			}
+
+			if (text.length >= CHUNK_LENGTH) {
+				result += chunk;
+				result += text;
+				chunk = '';
+			} else {
+				chunk += text;
+
+				if (chunk.length >= CHUNK_LENGTH) {
+					result += this.#flatten(chunk);
+					chunk = '';
+				}
+			}
+		}
+
+		this.ends[id] = this.count;
+		return (this.texts[id] = result + chunk + '}');
+	}
+
+	/**
+	 * Text appended piece by piece is a tree of fragments that the garbage collector keeps
+	 * moving until something reads it. Reading a character flattens it into one string
+	 * @param {string} text
+	 */
+	#flatten(text) {
+		// accumulated so that the read can't be optimized away
+		this.#read += text.charCodeAt(0);
+		return text;
+	}
+
+	/** Stop at an object the general algorithm must visit from scratch @param {any} thing */
+	#bail_at(thing) {
+		this.ids.delete(thing);
+		return this.#bail();
+	}
+
+	#bail() {
+		this.#ok = false;
+		return '';
+	}
 }
 
 /**
@@ -616,7 +912,12 @@ function stringify_primitive(thing) {
 	if (thing === void 0) return 'void 0';
 	if (thing === 0 && 1 / thing < 0) return '-0';
 	const str = String(thing);
-	if (type === 'number') return str.replace(/^(-)?0\./, '$1.');
+	if (type === 'number') {
+		// only numbers between -1 and 1 have a leading zero to remove
+		if (thing > 0 && thing < 1) return str.charCodeAt(0) === 48 ? str.slice(1) : str;
+		if (thing < 0 && thing > -1) return str.charCodeAt(1) === 48 ? `-${str.slice(2)}` : str;
+		return str;
+	}
 	if (type === 'bigint') return thing + 'n';
 	return str;
 }
