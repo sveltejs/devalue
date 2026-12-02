@@ -226,6 +226,8 @@ function writer(value, reducers, options, async) {
 		const parent = promise_roots[id];
 		const keys = path_to_root(parent);
 
+		// this only runs once the writer has failed, and nothing it has written
+		// will be used, so its state can be cleared for a fresh walk
 		target = ops.identify(promise_values[id]);
 		seen.clear();
 		seen_strings.clear();
@@ -234,7 +236,9 @@ function writer(value, reducers, options, async) {
 		try {
 			w(root_values[parent]);
 		} catch {
-			// the promise was found
+			// the promise was found. the walk can't fail for any other reason,
+			// as it already got this far once, unless a getter or a reducer gives
+			// something different the second time. the path is then incomplete
 		}
 
 		target = undefined;
@@ -505,7 +509,6 @@ function writer(value, reducers, options, async) {
 			if (key === '__proto__') error(PROTO, thing);
 
 			const child = thing[key];
-
 			const replaced = at(key, child);
 
 			if (replaced !== child) {
