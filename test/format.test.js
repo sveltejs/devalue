@@ -646,6 +646,23 @@ describe('stringifyAsync', () => {
 			);
 		});
 
+		// a reviver that makes a promise of its payload returns a new promise
+		// each time, never one of the reader's own, so only asking whether the
+		// result is a thenable catches two promises made to wait on each other
+		test.each([
+			{ name: 'an async reviver', Later: async (/** @type {any} */ value) => value },
+			{
+				name: 'a reviver that resolves a new promise with its payload',
+				Later: (/** @type {any} */ value) => new Promise((resolve) => resolve(value))
+			}
+		])('$name cannot make promises wait on each other', ({ Later }) => {
+			const revivers = { Later };
+			expect(() => read('["$A","$P1",1,["$:Later","$P2"],2,["$:Later","$P1"]]', revivers)).toThrow(
+				'Invalid input'
+			);
+			expect(() => read('["$A","$P1",1,["$:Later","$P1"]]', revivers)).toThrow('Invalid input');
+		});
+
 		test('a result nobody holds a promise for is read and dropped', () => {
 			expect(read('["$A",{"a":1},7,{"b":2}]')).toEqual({ a: 1 });
 		});
@@ -655,6 +672,26 @@ describe('stringifyAsync', () => {
 		const { promise, reject } = defaultParseOperations.createPromise();
 		reject(new Error('nope'));
 		await expect(promise).rejects.toThrow('nope');
+	});
+
+	test('whether a result is a thenable is asked through `isThenable`', async () => {
+		/** @type {any[]} */
+		const asked = [];
+		const json = '["$A",["$P1","$P2","$P3"],1,{"a":1},2,5,3,["$:Then",0]]';
+		const revivers = { Then: () => ({ then: 'not a function' }) };
+
+		// only objects and functions are asked about
+		const result = parse(json, revivers, {
+			operations: { isThenable: (value) => (asked.push(value), false) }
+		});
+		expect(asked).toEqual([{ a: 1 }, { then: 'not a function' }]);
+		expect(await result[0]).toEqual({ a: 1 });
+		expect(await result[1]).toBe(5);
+
+		// what it says is what counts
+		expect(() => parse(json, revivers, { operations: { isThenable: () => true } })).toThrow(
+			'Invalid input'
+		);
 	});
 
 	test('a promise is revived through `createPromise`', async () => {

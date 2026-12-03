@@ -205,6 +205,8 @@ const parse_operations = {
 		return { promise, resolve, reject };
 	},
 
+	isThenable: (value) => typeof value.then === 'function',
+
 	createSet: () => new Set(),
 
 	createMap: () => new Map(),

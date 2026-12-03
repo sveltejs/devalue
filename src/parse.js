@@ -609,11 +609,10 @@ function revive(payload, revivers, options, copy) {
 		// method: resolving it with one waits for that one instead. so one
 		// resolved with itself would reject with nobody watching, and two
 		// resolved with each other would never settle, however they were
-		// written, bare or through a box or a reviver
+		// written, bare or through a box or a reviver that makes promises
 		if (
-			value !== null &&
-			(typeof value === 'object' || typeof value === 'function') &&
-			typeof value.then === 'function'
+			((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+			ops.isThenable(value)
 		) {
 			invalid();
 		}

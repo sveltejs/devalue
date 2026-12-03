@@ -271,7 +271,7 @@ const revived = devalue.parse(serialized, undefined, {
 });
 ```
 
-**Foreign-runtime revival.** `parse` never inspects the values it creates — it only passes them back into other operations — so the operations can build values inside another runtime and return opaque handles:
+**Foreign-runtime revival.** `parse` never inspects the values it creates — it only passes them back into other operations, including `isThenable` for what each promise resolved to — so the operations can build values inside another runtime and return opaque handles:
 
 ```js
 const rootHandle = devalue.parse(serialized, undefined, {

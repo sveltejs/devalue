@@ -466,6 +466,14 @@ export interface ParseOperations {
 	createPromise(): { promise: any; resolve: (value: any) => void; reject: (reason: any) => void };
 
 	/**
+	 * Whether `value`, an object or function that a promise resolved to, is a
+	 * thenable. A promise never resolves to one, because resolving with one
+	 * waits for it instead, so `parse` rejects the input: two promises resolved
+	 * with each other, directly or through a reviver, would never settle.
+	 */
+	isThenable(value: any): boolean;
+
+	/**
 	 * Sets an element or property on a value created by `createArray`,
 	 * `createSparseArray`, `createObject` or `createNullPrototypeObject`.
 	 * The inverse of `get`, which likewise serves both arrays and objects.
@@ -506,6 +514,7 @@ export interface DefaultParseOperations extends ParseOperations {
 		resolve: (value: any) => void;
 		reject: (reason: any) => void;
 	};
+	isThenable(value: any): boolean;
 	addValue(set: Set<any>, value: any): void;
 	addEntry(map: Map<any, any>, key: any, value: any): void;
 }
