@@ -170,16 +170,6 @@ export function stringify_string(str) {
 	return JSON.stringify(str).replace(json_leaves_raw, escape_raw);
 }
 
-/** @param {Record<string | symbol, any>} object */
-export function enumerable_symbols(object) {
-	const symbols = Object.getOwnPropertySymbols(object);
-	// Own symbols always have a descriptor; the optional chain only satisfies the lib's
-	// `PropertyDescriptor | undefined` return type.
-	return symbols.length === 0
-		? symbols
-		: symbols.filter((symbol) => Object.getOwnPropertyDescriptor(object, symbol)?.enumerable);
-}
-
 const is_identifier = /^[a-zA-Z_$][a-zA-Z_$0-9]*$/;
 
 /** @param {string} key */

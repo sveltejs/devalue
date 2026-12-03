@@ -3028,20 +3028,12 @@ describe('circular references through custom types', () => {
 }
 
 describe('symbol keys', () => {
-	test('uneval throws for symbolic keys', () => {
-		expect(() => uneval({ [Symbol()]: null })).toThrow();
-	});
-
-	test('uneval reports symbolic-key diagnostic context', () => {
-		const symbolKey = Symbol('key');
-		const root = { [symbolKey]: 'value' };
-		const error = catch_error(() => uneval(root));
-
-		expect(error.name).toEqual('DevalueError');
-		expect(error.message).toEqual('Cannot stringify POJOs with symbolic keys');
-		expect(error.path).toEqual('');
-		expect(error.value).toBe(root);
-		expect(error.root).toBe(root);
+	test('uneval skips symbol keys, as JSON.stringify does', () => {
+		const value = { a: 1, [Symbol('key')]: 2, nested: { [Symbol()]: () => {} } };
+		expect(uneval(value)).toBe('{a:1,nested:{}}');
+		expect(uneval(Object.assign(Object.create(null), { a: 1, [Symbol()]: 2 }))).toBe(
+			'{a:1,__proto__:null}'
+		);
 	});
 
 	test('stringify skips symbol keys, as JSON.stringify does', () => {

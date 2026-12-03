@@ -227,8 +227,7 @@ function revive(payload, revivers, options, copy) {
 	 * @param {string} value
 	 */
 	function text(tag, value) {
-		const reviver = shadow(tag, undefined);
-		return reviver ? reviver(value) : ops.fromStringValue(tag, value);
+		return shadow(tag, (s) => ops.fromStringValue(tag, s))(value);
 	}
 
 	/**

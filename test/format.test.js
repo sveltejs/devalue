@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { parse, stringify, stringifyAsync, unflatten } from '../src/index.js';
+import {
+	defaultParseOperations,
+	parse,
+	stringify,
+	stringifyAsync,
+	unflatten
+} from '../src/index.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
 
@@ -645,6 +651,12 @@ describe('stringifyAsync', () => {
 		});
 	});
 
+	test('the default `createPromise` can also reject', async () => {
+		const { promise, reject } = defaultParseOperations.createPromise();
+		reject(new Error('nope'));
+		await expect(promise).rejects.toThrow('nope');
+	});
+
 	test('a promise is revived through `createPromise`', async () => {
 		const made = [];
 
@@ -662,7 +674,8 @@ describe('stringifyAsync', () => {
 							resolve: (value) => {
 								entry.settled = true;
 								entry.value = value;
-							}
+							},
+							reject: () => {}
 						};
 					}
 				}

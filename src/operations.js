@@ -194,11 +194,15 @@ const parse_operations = {
 		/** @type {(value: any) => void} */
 		let resolve = () => {};
 
-		const promise = new Promise((fulfil) => {
+		/** @type {(reason: any) => void} */
+		let reject = () => {};
+
+		const promise = new Promise((fulfil, fail) => {
 			resolve = fulfil;
+			reject = fail;
 		});
 
-		return { promise, resolve };
+		return { promise, resolve, reject };
 	},
 
 	createSet: () => new Set(),

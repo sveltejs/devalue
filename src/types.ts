@@ -457,12 +457,13 @@ export interface ParseOperations {
 	createMap(): any;
 
 	/**
-	 * Creates a pending promise, and the function that fulfils it. A value
+	 * Creates a pending promise, and the functions that settle it. A value
 	 * serialized with `stringifyAsync` is given one wherever it had a promise,
 	 * and `resolve` is called once, with what that promise resolved to,
-	 * before `parse` returns.
+	 * before `parse` returns. `reject` isn't called yet: it is there so that
+	 * rejected promises can be supported later without a breaking change.
 	 */
-	createPromise(): { promise: any; resolve: (value: any) => void };
+	createPromise(): { promise: any; resolve: (value: any) => void; reject: (reason: any) => void };
 
 	/**
 	 * Sets an element or property on a value created by `createArray`,
@@ -500,7 +501,11 @@ export interface DefaultParseOperations extends ParseOperations {
 	createNullPrototypeObject(): Record<string, any>;
 	createSet(): Set<any>;
 	createMap(): Map<any, any>;
-	createPromise(): { promise: Promise<any>; resolve: (value: any) => void };
+	createPromise(): {
+		promise: Promise<any>;
+		resolve: (value: any) => void;
+		reject: (reason: any) => void;
+	};
 	addValue(set: Set<any>, value: any): void;
 	addEntry(map: Map<any, any>, key: any, value: any): void;
 }
