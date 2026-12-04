@@ -1,3 +1,4 @@
+/** @import { ParseOperations, ParseOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
 import { decode64 } from './base64.js';
 import { MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
 import { default_parse_operations as defaults, merge_operations } from './operations.js';
@@ -22,8 +23,8 @@ function invalid() {
 /**
  * Revive a value serialized with `devalue.stringify`
  * @param {string} serialized
- * @param {Record<string, import('./types.js').Reviver>} [revivers]
- * @param {import('./types.js').ParseOptions} [options]
+ * @param {Record<string, Reviver>} [revivers]
+ * @param {ParseOptions} [options]
  */
 export function parse(serialized, revivers, options) {
 	return revive(JSON.parse(serialized), revivers, options, false);
@@ -33,8 +34,8 @@ export function parse(serialized, revivers, options) {
  * Revive a value that was serialized with `devalue.stringify` and has
  * already been through `JSON.parse`.
  * @param {any} parsed
- * @param {Record<string, import('./types.js').Reviver>} [revivers]
- * @param {import('./types.js').ParseOptions} [options]
+ * @param {Record<string, Reviver>} [revivers]
+ * @param {ParseOptions} [options]
  */
 export function unflatten(parsed, revivers, options) {
 	return revive(parsed, revivers, options, true);
@@ -42,8 +43,8 @@ export function unflatten(parsed, revivers, options) {
 
 /**
  * @param {any} payload
- * @param {Record<string, import('./types.js').Reviver> | undefined} revivers
- * @param {import('./types.js').ParseOptions | undefined} options
+ * @param {Record<string, Reviver> | undefined} revivers
+ * @param {ParseOptions | undefined} options
  * @param {boolean} copy whether to copy containers. If `false`, `revive` may modify `payload` or any of its children
  */
 function revive(payload, revivers, options, copy) {
@@ -54,7 +55,7 @@ function revive(payload, revivers, options, copy) {
 	const sections = Array.isArray(payload) && payload[0] === '$A' ? payload : null;
 	if (sections !== null && sections.length % 2 !== 0) invalid();
 
-	/** @type {import('./types.js').ParseOperations} */
+	/** @type {ParseOperations} */
 	const ops = merge_operations(defaults, options?.operations);
 
 	// if the operations for plain arrays and objects are the defaults, revive
@@ -223,7 +224,7 @@ function revive(payload, revivers, options, copy) {
 
 	/**
 	 * A URL, URLSearchParams or Temporal value
-	 * @param {import('./types.js').StringValueTag} tag
+	 * @param {StringValueTag} tag
 	 * @param {string} value
 	 */
 	function text(tag, value) {
@@ -301,7 +302,7 @@ function revive(payload, revivers, options, copy) {
 			case 84: {
 				const tag = TEMPORAL_TYPES[s.charCodeAt(2) - 48];
 				if (tag === undefined) invalid();
-				return register(text(/** @type {import('./types.js').StringValueTag} */ (tag), s.slice(3)));
+				return register(text(/** @type {StringValueTag} */ (tag), s.slice(3)));
 			}
 		}
 
@@ -551,7 +552,7 @@ function revive(payload, revivers, options, copy) {
 			if (part && values !== null) values.push(PENDING);
 
 			const view = ops.fromViewInfo(
-				/** @type {import('./types.js').ViewTag} */ (name),
+				/** @type {ViewTag} */ (name),
 				build(part ? raw[0] : raw),
 				part ? raw[1] : undefined,
 				part ? raw[2] : undefined

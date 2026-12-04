@@ -1,3 +1,4 @@
+/** @import { StringifyOptions } from './types.js' */
 import {
 	DevalueError,
 	MAP_KEY,
@@ -66,7 +67,7 @@ function noop() {}
  * Turn a value into a JSON string that can be parsed with `devalue.parse`
  * @param {any} value
  * @param {Record<string, (value: any) => any>} [reducers]
- * @param {import('./types.js').StringifyOptions} [options]
+ * @param {StringifyOptions} [options]
  */
 export function stringify(value, reducers, options) {
 	return writer(value, reducers, options, false).only();
@@ -78,7 +79,7 @@ export function stringify(value, reducers, options) {
  * it resolved to
  * @param {any} value
  * @param {Record<string, (value: any) => any>} [reducers]
- * @param {import('./types.js').StringifyOptions} [options]
+ * @param {StringifyOptions} [options]
  */
 export async function stringifyAsync(value, reducers, options) {
 	const w = writer(value, reducers, options, true);
@@ -95,7 +96,7 @@ export async function stringifyAsync(value, reducers, options) {
  * values swapped in.
  * @param {any} value
  * @param {Record<string, (value: any) => any> | undefined} reducers
- * @param {import('./types.js').StringifyOptions | undefined} options
+ * @param {StringifyOptions | undefined} options
  * @param {boolean} async whether a promise is written, rather than an error
  */
 function writer(value, reducers, options, async) {

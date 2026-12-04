@@ -1,3 +1,4 @@
+/** @import { DefaultParseOperations, DefaultStringifyOperations } from './types.js' */
 import { MAX_ARRAY_INDEX } from './constants.js';
 import { get_type, is_buffer, is_plain_object, valid_array_indices } from './utils.js';
 
@@ -42,7 +43,7 @@ const NOT_PLAIN = /* @__PURE__ */ Object.freeze({ kind: 'not-plain' });
  * not override a given operation.
  *
  */
-/** @type {import('./types.js').DefaultStringifyOperations} */
+/** @type {DefaultStringifyOperations} */
 const stringify_operations = {
 	identify: (value) => value,
 
@@ -128,7 +129,7 @@ const shared_array_buffer_byte_length =
  * override a given operation.
  *
  */
-/** @type {import('./types.js').DefaultParseOperations} */
+/** @type {DefaultParseOperations} */
 const parse_operations = {
 	fromPrimitive: (primitive) => primitive,
 
