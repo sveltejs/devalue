@@ -183,6 +183,21 @@ export function unflatten(parsed, revivers, options) {
 						hydrated[index] = ops.fromPrimitive(BigInt(value[1]));
 						break;
 
+					case 'Sentinel': {
+						// A sentinel stored in a slot by `stringifyAsync` for a
+						// promise-resolved primitive. A bare negative number in a
+						// slot is the literal number, so only this tagged form
+						// means the sentinel.
+						const sentinel = value[1];
+						if (sentinel === UNDEFINED) hydrated[index] = ops.fromPrimitive(undefined);
+						else if (sentinel === NAN) hydrated[index] = ops.fromPrimitive(NaN);
+						else if (sentinel === POSITIVE_INFINITY) hydrated[index] = ops.fromPrimitive(Infinity);
+						else if (sentinel === NEGATIVE_INFINITY) hydrated[index] = ops.fromPrimitive(-Infinity);
+						else if (sentinel === NEGATIVE_ZERO) hydrated[index] = ops.fromPrimitive(-0);
+						else invalid();
+						break;
+					}
+
 					case 'null':
 						const obj = ops.createNullPrototypeObject();
 						hydrated[index] = obj;
