@@ -1,8 +1,11 @@
 import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN } from './constants.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
+// `uneval` declares generated names with `let`, so they must not be words that
+// strict mode code (such as an ES module) cannot declare, or globals that the
+// generated code refers to
 const reserved_names =
-	/^(?:do|if|in|for|int|let|new|try|var|byte|case|char|else|enum|goto|long|this|void|with|await|break|catch|class|const|final|float|short|super|throw|while|yield|delete|double|export|import|native|return|switch|throws|typeof|boolean|default|extends|finally|package|private|abstract|continue|debugger|function|volatile|interface|protected|transient|implements|instanceof|synchronized)$/;
+	/^(?:do|if|in|for|int|let|Map|NaN|new|Set|try|URL|var|byte|case|char|Date|else|enum|eval|goto|long|null|this|true|void|with|Array|await|break|catch|class|const|false|final|float|short|super|throw|while|yield|delete|double|export|import|native|Object|public|RegExp|return|static|switch|throws|typeof|boolean|default|extends|finally|package|private|abstract|continue|DataView|debugger|function|Infinity|Temporal|volatile|arguments|interface|protected|transient|implements|instanceof|synchronized|URLSearchParams)$/;
 
 /** @type {Record<string, string>} */
 export const escaped = {
