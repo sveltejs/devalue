@@ -3,10 +3,10 @@
 export const MAX_ARRAY_LEN = 2 ** 32 - 1;
 export const MAX_ARRAY_INDEX = MAX_ARRAY_LEN - 1;
 
-// strings at least this long are written once per payload and referenced after that
+// strings at least this long are written once per output and referenced after that
 export const MIN_SHARED_STRING = 32;
 
-// the digit after `$T` in a payload is an index into this list
+// the digit after `$T` in the output is an index into this list
 export const TEMPORAL_TYPES = [
 	'Temporal.Duration',
 	'Temporal.Instant',
@@ -33,3 +33,8 @@ export const VIEW_TYPES = /* @__PURE__ */ new Set([
 	'BigUint64Array',
 	'DataView'
 ]);
+
+// character codes, for `charCodeAt` checks
+export const ZERO = 48; // 0
+export const DOLLAR = 36; // $
+export const COLON = 58; // :

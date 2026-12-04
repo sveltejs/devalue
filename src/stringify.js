@@ -7,12 +7,12 @@ import {
 	format_path,
 	stringify_string
 } from './utils.js';
-import { MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
+import { DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
 import { encode64 } from './base64.js';
 import { default_stringify_operations as defaults, merge_operations } from './operations.js';
 
-// The payload is JSON. Plain data is written as itself, so a value with
-// nothing special in it is its own payload. Everything else starts with `$`:
+// The output is JSON. Plain data is written as itself, so a value with
+// nothing special in it is its own output. Everything else starts with `$`:
 //   "$$..."            a string that starts with `$`
 //   "$u" "$N" "$I" "$i" "$z"   undefined, NaN, Infinity, -Infinity, -0
 //   "$h"               a hole in an array
@@ -55,7 +55,7 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 // reaches into the result of promise 3, or into the main root as "$R0:12",
 // and only ever into a root that comes earlier.
 //
-// Without promises, the payload is just the main root.
+// Without promises, the output is just the main root.
 
 const CIRCULAR = 'Cannot stringify a circular reference when `references` is `false`';
 const THENABLE = 'Cannot stringify a Promise or thenable — use stringifyAsync instead';
@@ -107,12 +107,7 @@ function writer(value, reducers, options, async) {
 	const fast = !options?.operations;
 
 	/** @type {Array<{ tag: string, fn: (value: any) => any }>} */
-	const custom = [];
-	if (reducers) {
-		for (const key of Object.getOwnPropertyNames(reducers)) {
-			custom.push({ tag: '$:' + key, fn: reducers[key] });
-		}
-	}
+	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => ({ tag: `$:${key}`, fn }));
 
 	/** @type {Map<any, number>} */
 	const seen = new Map();
@@ -401,7 +396,7 @@ function writer(value, reducers, options, async) {
 			seen_strings.set(s, count++);
 		}
 
-		return s.charCodeAt(0) === 36 ? '$' + s : s;
+		return s.charCodeAt(0) === DOLLAR ? '$' + s : s;
 	}
 
 	/**

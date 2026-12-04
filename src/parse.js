@@ -1,10 +1,10 @@
 /** @import { ParseOperations, ParseOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
 import { decode64 } from './base64.js';
-import { MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
+import { COLON, DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES, ZERO } from './constants.js';
 import { default_parse_operations as defaults, merge_operations } from './operations.js';
 import { digits, is_valid_array_index, is_valid_array_len } from './utils.js';
 
-// see stringify.js for a description of the payload
+// see stringify.js for a description of the output
 
 const PROTO = 'Cannot parse an object with a `__proto__` property';
 const REPEATED = 'Cannot parse a repeated reference when `references` is `false`';
@@ -58,8 +58,10 @@ function revive(payload, revivers, options, copy) {
 	/** @type {ParseOperations} */
 	const ops = merge_operations(defaults, options?.operations);
 
-	// if the operations for plain arrays and objects are the defaults, revive
-	// them in place (or a copy of them, if `copy`) instead of rebuilding them
+	/*
+	 * if the operations for plain arrays and objects are the defaults, revive
+	 * them in place (or a copy of them, if `copy`) instead of rebuilding them
+	 */
 	const in_place =
 		ops.createArray === defaults.createArray &&
 		ops.createObject === defaults.createObject &&
@@ -236,11 +238,11 @@ function revive(payload, revivers, options, copy) {
 	 * @returns {any}
 	 */
 	function string(s) {
-		if (s.charCodeAt(0) !== /* $ */ 36) return user_string(s);
+		if (s.charCodeAt(0) !== DOLLAR) return user_string(s);
 
 		switch (s.charCodeAt(1)) {
 			// $
-			case 36:
+			case DOLLAR:
 				return user_string(s.slice(1));
 
 			// u N I i z
@@ -300,7 +302,7 @@ function revive(payload, revivers, options, copy) {
 
 			// T
 			case 84: {
-				const tag = TEMPORAL_TYPES[s.charCodeAt(2) - 48];
+				const tag = TEMPORAL_TYPES[s.charCodeAt(2) - ZERO];
 				if (tag === undefined) invalid();
 				return register(text(/** @type {StringValueTag} */ (tag), s.slice(3)));
 			}
@@ -326,8 +328,8 @@ function revive(payload, revivers, options, copy) {
 	function array(v) {
 		const first = v[0];
 
-		if (typeof first === 'string' && first.charCodeAt(0) === 36) {
-			if (first.charCodeAt(1) === 58) return tagged(v, first.slice(2));
+		if (typeof first === 'string' && first.charCodeAt(0) === DOLLAR) {
+			if (first.charCodeAt(1) === COLON) return tagged(v, first.slice(2));
 			if (first === '$S') return sparse(v);
 		}
 
@@ -341,7 +343,7 @@ function revive(payload, revivers, options, copy) {
 				const child = v[i];
 
 				if (typeof child === 'string') {
-					if (child.charCodeAt(0) === 36) {
+					if (child.charCodeAt(0) === DOLLAR) {
 						if (child === '$h') delete v[i];
 						else v[i] = string(child);
 					} else if (values !== null && child.length >= MIN_SHARED_STRING) {
@@ -440,7 +442,7 @@ function revive(payload, revivers, options, copy) {
 		const child = v[key];
 
 		if (typeof child === 'string') {
-			if (child.charCodeAt(0) === 36) {
+			if (child.charCodeAt(0) === DOLLAR) {
 				v[key] = string(child);
 			} else if (values !== null && child.length >= MIN_SHARED_STRING) {
 				values.push(child);

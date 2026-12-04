@@ -191,6 +191,7 @@ const parse_operations = {
 
 	createNullPrototypeObject: () => Object.create(null),
 
+	// TODO use `Promise.withResolvers` when we drop Node <22 support
 	createPromise: () => {
 		/** @type {(value: any) => void} */
 		let resolve = () => {};

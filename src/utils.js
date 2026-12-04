@@ -1,4 +1,4 @@
-import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN } from './constants.js';
+import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN, ZERO } from './constants.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
 const reserved_names =
@@ -196,10 +196,10 @@ export function is_valid_array_len(n) {
 /** @param {string} s */
 function is_valid_array_index_string(s) {
 	if (s.length === 0) return false;
-	if (s.length > 1 && s.charCodeAt(0) === 48) return false; // leading zero
+	if (s.length > 1 && s.charCodeAt(0) === ZERO) return false; // leading zero
 	for (let i = 0; i < s.length; i++) {
 		const c = s.charCodeAt(i);
-		if (c < 48 || c > 57) return false;
+		if (c < ZERO || c > ZERO + 9) return false;
 	}
 	// by this point we know it's a string of digits, but it has to be within
 	// the range of valid array indices
@@ -256,12 +256,12 @@ export function filter_array_indices(keys) {
  */
 export function digits(s, start, end) {
 	// no digits at all, or a leading zero
-	if (start >= end || (end - start > 1 && s.charCodeAt(start) === 48)) return -1;
+	if (start >= end || (end - start > 1 && s.charCodeAt(start) === ZERO)) return -1;
 
 	let n = 0;
 
 	for (let i = start; i < end; i += 1) {
-		const digit = s.charCodeAt(i) - 48;
+		const digit = s.charCodeAt(i) - ZERO;
 		if (digit < 0 || digit > 9) return -1;
 		n = n * 10 + digit;
 	}

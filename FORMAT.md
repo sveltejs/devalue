@@ -8,7 +8,7 @@ Every example below was produced by running this repository's `stringify` or `st
 
 ## Words used in this document
 
-- **Output**: the whole JSON text that `stringify` returns. (Comments in the source code also call this the "payload".)
+- **Output**: the whole JSON text that `stringify` returns.
 - **Marker**: a special string or array that starts with `$`, such as `"$u"` for `undefined`.
 - **Tagged array**: a two-element array `["$:Name", payload]` that stands for a value of type `Name`, such as a `Map` or one of your own classes.
 - **Payload**: the second element of a tagged array. It holds what the value is made of. For a custom type, this is what your reducer returned.
@@ -340,21 +340,20 @@ stringify({ b: first, 1: second, again: [first, second] });
 
 ### Numbering examples
 
-Plain objects, arrays and dates. 0 is the root, 1 is `a`, 2 is the date, 3 is `c`:
+Plain objects, arrays and dates. 0 is the root, 1 is `a`, 2 is `b`, 3 is `c`:
 
 ```js
-const a = { name: 'a' };
+const a = { name: 'devalue' };
 const b = new Date(0);
 const c = [a];
 stringify({ a, b, c, again: [a, b, c] });
-// ["$G",{"a":{"name":"a"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}]
+// ["$G",{"a":{"name":"devalue"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}]
 ```
 
 Long strings. 0 is the array, 1 is the string:
 
 ```js
-const long = 'x'.repeat(32);
-stringify([long, long]); // ["$G",["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","$R1"]]
+stringify(['x'.repeat(32), 'x'.repeat(32)]); // ["$G",["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","$R1"]]
 stringify(['x'.repeat(31), 'x'.repeat(31)]); // ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
 ```
 
