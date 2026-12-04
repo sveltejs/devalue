@@ -169,7 +169,15 @@ function run(async, value, reducers, options) {
 				keys = prev_keys;
 
 				const i = flatten(value, index);
-				if (i < 0) stringified[index] = i;
+				// A resolved sentinel (undefined, NaN, +/-Infinity, -0) cannot be
+				// stored as a bare number in its slot: a bare negative number there
+				// is the literal number (stringify(-1) emits [-1]). Wrap it in a
+				// tagged value so parse can tell it apart from the number. The
+				// root keeps the bare number, since the output loop returns it
+				// directly instead of emitting it as a slot.
+				if (i < 0) {
+					stringified[index] = index === 0 ? i : `["Sentinel",${i}]`;
+				}
 			});
 
 			// Promises are awaited sequentially, and traversal may throw before

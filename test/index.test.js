@@ -2545,6 +2545,42 @@ describe('stringifyAsync: promises', () => {
 		expect(result).toEqual(stringify(undefined));
 	});
 
+	test('resolves promises to sentinels inside objects and arrays', async () => {
+		const result = await stringifyAsync({
+			a: Promise.resolve(undefined),
+			b: [
+				Promise.resolve(NaN),
+				Promise.resolve(-0),
+				Promise.resolve(Infinity),
+				Promise.resolve(-Infinity)
+			]
+		});
+		// the payload keeps the sentinels in tagged slots, where `stringify`
+		// would have inlined them, so compare the parsed value, not the text
+		const parsed = parse(result);
+		expect(parsed.a).toBe(undefined);
+		expect(parsed.b[0]).toBeNaN();
+		expect(Object.is(parsed.b[1], -0)).toBe(true);
+		expect(parsed.b[2]).toBe(Infinity);
+		expect(parsed.b[3]).toBe(-Infinity);
+	});
+
+	test('keeps a promise-resolved -1 as the number -1', async () => {
+		const result = await stringifyAsync({ a: Promise.resolve(-1) });
+		expect(parse(result).a).toBe(-1);
+	});
+
+	test('parses tagged sentinel slots', () => {
+		const parsed = parse('[{ "a": 1, "b": 2 }, ["Sentinel", -1], ["Sentinel", -3]]');
+		expect(parsed.a).toBe(undefined);
+		expect(parsed.b).toBeNaN();
+	});
+
+	test('rejects a tagged slot with an unknown sentinel', () => {
+		expect(() => parse('[["Sentinel",-8]]')).toThrow('Invalid input');
+		expect(() => parse('[["Sentinel",0]]')).toThrow('Invalid input');
+	});
+
 	test('resolves promise to null', async () => {
 		const result = await stringifyAsync(Promise.resolve(null));
 		expect(result).toEqual(stringify(null));
