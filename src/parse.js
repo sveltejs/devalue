@@ -75,6 +75,13 @@ export function unflatten(parsed, revivers, options) {
 		if (index === NEGATIVE_INFINITY) return ops.fromPrimitive(-Infinity);
 		if (index === NEGATIVE_ZERO) return ops.fromPrimitive(-0);
 
+		// A negative index that is not one of the sentinels above is not a valid
+		// reference. Without this it falls through to values[index], which is
+		// undefined for a negative index, and silently revives as undefined.
+		if (typeof index === 'number' && index < 0) {
+			invalid();
+		}
+
 		if (standalone || typeof index !== 'number') {
 			invalid();
 		}

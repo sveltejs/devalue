@@ -1818,6 +1818,16 @@ const invalid = [
 		message: 'Invalid input'
 	},
 	{
+		name: 'negative index in a value position',
+		json: '[{"a":-8}]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'negative index in an array element',
+		json: '[[-99]]',
+		message: 'Invalid input'
+	},
+	{
 		name: 'string',
 		json: '"hello"',
 		message: 'Invalid input'
