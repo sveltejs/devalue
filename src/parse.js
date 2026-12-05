@@ -68,26 +68,14 @@ function revive(payload, revivers, options, copy) {
 		ops.set === defaults.set &&
 		ops.fromPrimitive === defaults.fromPrimitive;
 
-	// A root wrapped as ["$G", value] can contain references such as "$R3",
-	// which means "the fourth value in this root that was given a number".
-	// Which values get a number is described at the top of stringify.js. The
-	// next two variables describe the root being read, and `read` resets
-	// them at the start of each one.
-
-	// every value given a number so far, so `values[3]` is what "$R3" means.
-	// null if the root isn't wrapped, since it then has no references
+	// every value given a number so far, so `values[3]` is what "$R3" means:
+	// the fourth value that was given a number. Which values get one is
+	// described at the top of stringify.js. They are counted across the whole
+	// output, so what a promise resolved to can refer to a value in the main
+	// root, or in a result that comes before it. null when `references` is
+	// `false`, since nothing can then be referred to
 	/** @type {any[] | null} */
-	let values = null;
-
-	// A value with promises in it is ["$A", root, id, result, id, result, ...].
-	// The root and each result are roots of their own, and each numbers its
-	// values from 0. A reference into another root names it: "$R3:12" is value
-	// 12 of what promise 3 resolved to, and "$R0:12" is value 12 of the main
-	// root. So when a root has been read, `read` saves its `values` here, under
-	// the number of its promise, or 0 for the main root. null if there are no
-	// promises
-	/** @type {Map<number, any[]> | null} */
-	const roots = sections === null ? null : new Map();
+	const values = strict ? null : [];
 
 	// one entry for each promise, by its number in "$P3". `placed` is whether
 	// the promise has been put into the value, and `settled` whether it has
@@ -162,21 +150,10 @@ function revive(payload, revivers, options, copy) {
 	 * @returns {any}
 	 */
 	function reference(s) {
+		if (values === null) throw new Error(REPEATED);
+
 		const n = digits(s, 2, s.length);
-
-		if (n === -1) {
-			// not a plain number, so it has to be "$R3:12", a value in another root
-			const colon = s.indexOf(':', 2);
-			const target = colon === -1 || roots === null ? undefined : roots.get(digits(s, 2, colon));
-			if (target === undefined) invalid();
-
-			const i = digits(s, colon + 1, s.length);
-			if (i === -1 || i >= target.length) invalid();
-
-			return target[i];
-		}
-
-		if (values === null || n >= values.length) invalid();
+		if (n === -1 || n >= values.length) invalid();
 
 		const value = values[n];
 		if (value === PENDING) throw new Error('Invalid circular reference');
@@ -571,41 +548,18 @@ function revive(payload, revivers, options, copy) {
 		throw new Error(`Unknown type ${name}`);
 	}
 
-	/**
-	 * Reads one root: the main root, or what a promise resolved to
-	 * @param {any} raw
-	 * @param {number} id 0 for the main root, and otherwise the number of the promise
-	 */
-	function read(raw, id) {
-		const graph = Array.isArray(raw) && raw[0] === '$G';
+	if (sections === null) return build(payload);
 
-		if (graph) {
-			if (raw.length !== 2) invalid();
-			if (strict) throw new Error(REPEATED);
-			raw = raw[1];
-		}
-
-		values = graph ? [] : null;
-
-		const result = build(raw);
-
-		if (graph && roots !== null) roots.set(id, /** @type {any[]} */ (values));
-
-		return result;
-	}
-
-	if (sections === null) return read(payload, 0);
-
-	const result = read(sections[1], 0);
+	const result = build(sections[1]);
 
 	for (let i = 2; i < sections.length; i += 2) {
 		const id = sections[i];
 
-		// promises are numbered from 1, so no result can stand in for the main
-		// root, which is 0, or be named by something that isn't a number
+		// promises are numbered from 1, so no result can be for promise 0, or
+		// be named by something that isn't a number
 		if (!Number.isInteger(id) || id < 1) invalid();
 
-		const value = read(sections[i + 1], id);
+		const value = build(sections[i + 1]);
 		const entry = promise_entry(id);
 
 		// a promise never resolves to a promise, or anything else with a `then`

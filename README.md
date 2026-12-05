@@ -63,7 +63,7 @@ devalue.parse(stringified); // { message: 'hello' }
 
 obj.self = obj;
 
-stringified = devalue.stringify(obj); // '["$G",{"message":"hello","self":"$R0"}]'
+stringified = devalue.stringify(obj); // '{"message":"hello","self":"$R0"}'
 devalue.parse(stringified); // { message: 'hello', self: [Circular] }
 ```
 

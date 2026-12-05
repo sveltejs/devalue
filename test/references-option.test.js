@@ -8,7 +8,7 @@ describe('stringify with references: false', () => {
 		const shared = { a: 1 };
 		const value = { x: shared, y: shared };
 
-		expect(stringify(value)).toBe('["$G",{"x":{"a":1},"y":"$R1"}]');
+		expect(stringify(value)).toBe('{"x":{"a":1},"y":"$R1"}');
 		expect(stringify(value, undefined, strict)).toBe('{"x":{"a":1},"y":{"a":1}}');
 
 		const result = parse(stringify(value, undefined, strict), undefined, strict);
@@ -19,7 +19,7 @@ describe('stringify with references: false', () => {
 	test('writes a repeated long string out each time', () => {
 		const long = 'x'.repeat(40);
 
-		expect(stringify([long, long])).toBe(`["$G",["${long}","$R1"]]`);
+		expect(stringify([long, long])).toBe(`["${long}","$R1"]`);
 		expect(stringify([long, long], undefined, strict)).toBe(`["${long}","${long}"]`);
 	});
 
@@ -135,19 +135,19 @@ describe('parse with references: false', () => {
 	});
 
 	test('rejects a result with references', () => {
-		const json = '["$A",{"a":1,"p":"$P1"},1,["$G",[{},"$R1"]]]';
+		const json = '["$A",{"a":1,"p":"$P1"},1,[{},"$R2"]]';
 
 		expect(() => parse(json, undefined, strict)).toThrow(message);
 		expect(() => unflatten(JSON.parse(json), undefined, strict)).toThrow(message);
 	});
 
-	test('rejects a reference into another payload', () => {
-		expect(() => parse('["$A",{"a":{},"p":"$P1"},1,["$R0:1"]]', undefined, strict)).toThrow(
-			'Invalid input'
-		);
-		expect(() => parse('["$A",["$G",{"a":{},"p":"$P1"}],1,["$R0:1"]]', undefined, strict)).toThrow(
-			message
-		);
+	test('rejects a reference from a result into the main root', async () => {
+		const json = '["$A",{"a":{},"p":"$P1"},1,["$R1"]]';
+
+		const shared = parse(json);
+		expect((await shared.p)[0]).toBe(shared.a);
+
+		expect(() => parse(json, undefined, strict)).toThrow(message);
 	});
 
 	test('rejects a shared object', () => {
@@ -176,14 +176,19 @@ describe('parse with references: false', () => {
 		expect(() => parse(stringify(value), undefined, strict)).toThrow(message);
 	});
 
-	test('rejects a graph payload before reading it', () => {
-		// no reference in sight, but the payload says it may hold some
-		expect(() => parse('["$G",{"a":1}]', undefined, strict)).toThrow(message);
+	test('rejects a reference wherever it is', () => {
+		const json = '[{"a":1},{"b":[{"c":["$:Set",["$R1"]]}]}]';
+
+		const shared = parse(json);
+		expect(shared[1].b[0].c.has(shared[0])).toBe(true);
+
+		expect(() => parse(json, undefined, strict)).toThrow(message);
 	});
 
-	test('rejects a reference in a payload that is not wrapped', () => {
-		expect(() => parse('[{"a":1},"$R1"]', undefined, strict)).toThrow('Invalid input');
-		expect(() => parse('[{"a":1},"$R1"]')).toThrow('Invalid input');
+	test('rejects a reference whatever it points at', () => {
+		// nothing is numbered, so there is nothing to check a reference against
+		expect(() => parse('["$R9"]', undefined, strict)).toThrow(message);
+		expect(() => parse('["$Rx"]', undefined, strict)).toThrow(message);
 	});
 
 	test('rejects an exponential payload without building it', () => {
@@ -191,7 +196,7 @@ describe('parse with references: false', () => {
 		const levels = 1000;
 		const arrays = ['["x"]'];
 		for (let i = 1; i <= levels; i += 1) arrays.push(`["$R${i}","$R${i}"]`);
-		const json = `["$G",[${arrays.join(',')}]]`;
+		const json = `[${arrays.join(',')}]`;
 
 		const start = performance.now();
 		expect(() => parse(json, undefined, strict)).toThrow(message);
@@ -213,7 +218,7 @@ describe('parse with references: false', () => {
 	});
 
 	test('unflatten applies the same rule', () => {
-		expect(() => unflatten(['$G', { a: 1 }], undefined, strict)).toThrow(message);
+		expect(() => unflatten([{ a: 1 }, '$R1'], undefined, strict)).toThrow(message);
 		expect(unflatten({ a: 1 }, undefined, strict)).toEqual({ a: 1 });
 	});
 
