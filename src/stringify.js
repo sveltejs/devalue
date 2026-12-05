@@ -400,7 +400,7 @@ function writer(value, reducers, options, async) {
 	}
 
 	/**
-	 * Walks a child that is not on one of the fast paths, with its key on the path
+	 * Walks a child, with its key on the path
 	 * @param {any} key
 	 * @param {any} child
 	 */
@@ -429,17 +429,7 @@ function writer(value, reducers, options, async) {
 				return holey(thing, out === thing ? thing.slice(0, i) : out, i);
 			}
 
-			/** @type {any} */
-			let replaced;
-
-			// this is `at` written out: calling it for every element is measurably
-			// slower, by up to a quarter on Bun
-			try {
-				replaced = w(child);
-			} catch (e) {
-				if (failing) trail.push(i);
-				throw e;
-			}
+			const replaced = at(i, child);
 
 			if (out !== thing) {
 				out.push(replaced);
