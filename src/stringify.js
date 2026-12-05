@@ -70,7 +70,10 @@ function noop() {}
  * @param {StringifyOptions} [options]
  */
 export function stringify(value, reducers, options) {
-	return writer(value, reducers, options, false).only();
+	const w = writer(value, reducers, options, false);
+	w.write(value, 0, null);
+
+	return w.finish();
 }
 
 /**
@@ -128,8 +131,7 @@ function writer(value, reducers, options, async) {
 	let is_wrapped = false;
 
 	// one entry for each root that has been written, in the order they were:
-	// the main root, then what each promise resolved to. `stringify` writes its
-	// one root with `only` and never adds an entry. for each, its text, the
+	// the main root, then what each promise resolved to. for each, its text, the
 	// number of its promise (0 for the main root), `count` when it began, and
 	// whether any of its values is referred to
 	/** @type {Array<{ text: string, id: number, start: number, wrapped: boolean }>} */
@@ -366,21 +368,6 @@ function writer(value, reducers, options, async) {
 		}
 
 		roots.push({ text: splice(text), id, start, wrapped: is_wrapped });
-	}
-
-	/** Writes `value`, which has no promises in it, as the only root */
-	function only() {
-		/** @type {string} */
-		let text;
-
-		try {
-			text = JSON.stringify(w(value));
-		} catch (e) {
-			throw fail(e);
-		}
-
-		text = splice(text);
-		return is_wrapped ? '["$G",' + text + ']' : text;
 	}
 
 	/** Resolves when every promise found has settled and been written */
@@ -825,5 +812,5 @@ function writer(value, reducers, options, async) {
 		return out + text.slice(last);
 	}
 
-	return { write, only, settled, finish };
+	return { write, settled, finish };
 }
