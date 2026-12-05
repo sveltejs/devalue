@@ -421,6 +421,15 @@ async function each_seed(count, fn) {
 
 const strict = { references: false };
 
+/**
+ * Whether the output has a reference in it: a whole string value that is
+ * `"$R<digits>"`. Nothing in the data can look like that: a string that starts
+ * with `$` is written as `$$...`, a key is followed by `:`, and a quote
+ * inside a string follows `\`
+ * @param {string} json
+ */
+const has_reference = (json) => /(?:^|[[,:])"\$R\d+"(?!:)/.test(json);
+
 describe('randomised round trips', () => {
 	test('stringify and every way of reading agree', async () => {
 		await each_seed(1500, () => {
@@ -447,7 +456,7 @@ describe('randomised round trips', () => {
 				same(value, parse(json, revivers, through_operations));
 
 				// a strict reader takes exactly the payloads without references
-				const is_tree = !json.startsWith('["$G",');
+				const is_tree = !has_reference(json);
 				let accepted = true;
 				try {
 					parse(json, revivers, strict);
@@ -460,7 +469,7 @@ describe('randomised round trips', () => {
 
 				// a strict writer copies what is shared, and its output is always a tree
 				const tree = stringify(value, reducers, strict);
-				expect(tree.startsWith('["$G",')).toBe(false);
+				expect(has_reference(tree)).toBe(false);
 				expect(stringify(value, reducers, { ...strict, operations: {} })).toBe(tree);
 
 				const result = parse(tree, revivers, strict);
@@ -514,7 +523,7 @@ describe('randomised round trips', () => {
 
 				// a strict writer copies what is shared, a promise's result included
 				const tree = await stringifyAsync(make(), reducers, strict);
-				expect(tree.includes('"$G"')).toBe(false);
+				expect(has_reference(tree)).toBe(false);
 				expect(await stringifyAsync(make(), reducers, { ...strict, operations: {} })).toBe(tree);
 
 				const result = await settle(parse(tree, revivers, strict));
@@ -555,8 +564,8 @@ describe('randomised round trips', () => {
 			'0',
 			'"a"',
 			'null',
-			'["$G",',
-			'"$G"'
+			'"$R0:1"',
+			'"$?"'
 		];
 
 		const readers = [

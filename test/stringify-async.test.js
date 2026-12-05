@@ -169,7 +169,7 @@ describe('stringifyAsync: rejection handling', () => {
 
 			assert.strictEqual(
 				await pending,
-				'["$A",["$G",{"session":{"tags":["a"]},"users":[{"name":"admin"},{"name":"guest"}],"slow":"$P1","owner":"$R5"}],1,"done"]'
+				'["$A",{"session":{"tags":["a"]},"users":[{"name":"admin"},{"name":"guest"}],"slow":"$P1","owner":"$R5"},1,"done"]'
 			);
 		});
 	});

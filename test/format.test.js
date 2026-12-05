@@ -29,17 +29,17 @@ describe('payload', () => {
 		expect(unflatten(JSON.parse(JSON.stringify(value)))).toEqual(value);
 	});
 
-	test('a payload without references is not wrapped', () => {
+	test('equal values that are not the same value are each written out', () => {
 		expect(stringify([{ a: 1 }, { a: 1 }])).toBe('[{"a":1},{"a":1}]');
 	});
 
-	test('a payload with references is wrapped', () => {
+	test('a value met again is a reference', () => {
 		const shared = { a: 1 };
-		expect(stringify([shared, shared])).toBe('["$G",[{"a":1},"$R1"]]');
+		expect(stringify([shared, shared])).toBe('[{"a":1},"$R1"]');
 	});
 
-	test.each([{ value: ['$G', 1] }, { value: ['$G', [{ a: 1 }, '$R1']] }, { value: { g: [1] } }])(
-		'data that looks like the wrapper stays data: $value',
+	test.each([{ value: ['$A', 1] }, { value: [{ a: 1 }, '$R1'] }, { value: ['$:Map', []] }])(
+		'data that looks like a marker stays data: $value',
 		({ value }) => {
 			const json = stringify(value);
 
@@ -55,7 +55,7 @@ describe('payload', () => {
 
 		// 0 is the root, 1 is `a`, 2 is `b`, 3 is `c`
 		expect(stringify({ a, b, c, again: [a, b, c] })).toBe(
-			'["$G",{"a":{"name":"a"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}]'
+			'{"a":{"name":"a"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}'
 		);
 	});
 
@@ -65,7 +65,7 @@ describe('payload', () => {
 		const value = { b: first, 1: second, again: [first, second] };
 
 		const json = stringify(value);
-		expect(json).toBe('["$G",{"1":{"n":2},"b":{"n":1},"again":["$R2","$R1"]}]');
+		expect(json).toBe('{"1":{"n":2},"b":{"n":1},"again":["$R2","$R1"]}');
 
 		const result = parse(json);
 		expect(result.again[0]).toBe(result.b);
@@ -87,7 +87,7 @@ describe('payload', () => {
 		const string = '$' + 'x'.repeat(40);
 		const json = stringify({ a: string, b: string });
 
-		expect(json).toBe(`["$G",{"a":"$${string}","b":"$R1"}]`);
+		expect(json).toBe(`{"a":"$${string}","b":"$R1"}`);
 		expect(parse(json)).toEqual({ a: string, b: string });
 	});
 });
@@ -163,7 +163,7 @@ describe('reducers', () => {
 
 	test('a reducer that returns its own input refers to itself', () => {
 		const json = stringify({}, { Same: (v) => typeof v === 'object' && v });
-		expect(json).toBe('["$G",["$:Same","$R0"]]');
+		expect(json).toBe('["$:Same","$R0"]');
 	});
 });
 
@@ -315,7 +315,7 @@ describe('custom revivers named after built-in types', () => {
 		const shared = { id: 1 };
 		const json = stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
 
-		expect(json).toBe('["$G",[["$:null",{"a":1}],{"id":1},"$R3"]]');
+		expect(json).toBe('[["$:null",{"a":1}],{"id":1},"$R3"]');
 	});
 
 	test('a revived value can still be referenced', () => {
@@ -502,7 +502,7 @@ describe('stringifyAsync', () => {
 			const author = { id: 1 };
 			const json = await stringifyAsync({ author, post: Promise.resolve({ author }) });
 
-			expect(json).toBe('["$A",["$G",{"author":{"id":1},"post":"$P1"}],1,{"author":"$R0:1"}]');
+			expect(json).toBe('["$A",{"author":{"id":1},"post":"$P1"},1,{"author":"$R1"}]');
 
 			const result = read(json);
 			expect((await result.post).author).toBe(result.author);
@@ -513,18 +513,18 @@ describe('stringifyAsync', () => {
 			const json = await stringifyAsync({ a: delay(10, { author }), b: delay(1, [author]) });
 
 			// `b` settles first, so the value is written there
-			expect(json).toBe('["$A",{"a":"$P1","b":"$P2"},2,["$G",[{"id":1}]],1,{"author":"$R2:1"}]');
+			expect(json).toBe('["$A",{"a":"$P1","b":"$P2"},2,[{"id":1}],1,{"author":"$R2"}]');
 
 			const result = read(json);
 			expect((await result.a).author).toBe((await result.b)[0]);
 		});
 
-		test('references inside a result count from the start of that result', async () => {
+		test('numbers carry on from one root to the next', async () => {
 			const one = { n: 1 };
 			const two = { n: 2 };
 			const json = await stringifyAsync({ one, p: Promise.resolve([two, two, one]) });
 
-			expect(json).toBe('["$A",["$G",{"one":{"n":1},"p":"$P1"}],1,["$G",[{"n":2},"$R1","$R0:1"]]]');
+			expect(json).toBe('["$A",{"one":{"n":1},"p":"$P1"},1,[{"n":2},"$R3","$R1"]]');
 
 			const result = read(json);
 			const p = await result.p;
@@ -537,7 +537,7 @@ describe('stringifyAsync', () => {
 			value.self = Promise.resolve(value);
 
 			const json = await stringifyAsync(value);
-			expect(json).toBe('["$A",["$G",{"name":"root","self":"$P1"}],1,"$R0:0"]');
+			expect(json).toBe('["$A",{"name":"root","self":"$P1"},1,"$R0"]');
 
 			const result = read(json);
 			expect(await result.self).toBe(result);
@@ -567,8 +567,8 @@ describe('stringifyAsync', () => {
 			});
 
 			expect(json).toBe(
-				`["$A",["$G",{"text":"${text}","date":"$D5","bytes":["$:Uint8Array","$BAQIDBA=="],"p":"$P1"}],` +
-					'1,[["$:Object","$R0:1"],"$R0:2","$D5",["$:Uint16Array","$R0:4"]]]'
+				`["$A",{"text":"${text}","date":"$D5","bytes":["$:Uint8Array","$BAQIDBA=="],"p":"$P1"},` +
+					'1,[["$:Object","$R1"],"$R2","$D5",["$:Uint16Array","$R4"]]]'
 			);
 
 			const result = read(json);
@@ -588,14 +588,13 @@ describe('stringifyAsync', () => {
 			// a promise resolved with a promise
 			'["$A","$P1",1,"$P1"]',
 			'["$A","$P1",1,"$P2",2,"$P1"]',
-			'["$A","$P1",1,["$G","$P1"]]',
 			// through a box: `Object()` of a promise is the promise itself
 			'["$A","$P1",1,["$:Object","$P1"]]',
 			'["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]',
 			// a promise where there are none
 			'"$P1"',
 			'["$P1"]',
-			'["$G",[{},"$P1"]]',
+			'[{},"$P1"]',
 			// not a number of a promise
 			'["$A","$P0",0,1]',
 			'["$A","$P",1,1]',
@@ -613,26 +612,21 @@ describe('stringifyAsync', () => {
 			'["$A",{"a":1},1.5,{"b":2}]',
 			'["$A",{"a":"$P1"},"1",5]',
 			'["$A",{"a":1},null,{"b":2}]',
-			// a result for promise 0 would replace the main root that "$R0:0" names
-			'["$A",["$G",[{},"$P1"]],0,["$G",[{}]],1,["$R0:0"]]',
-			// a reference into a payload that has no numbered values, or is not there yet
+			// a reference to a value in a result that comes later, or that is not there
+			'["$A",{"a":"$R3","p":"$P1"},1,[{}]]',
+			'["$A",{"a":{},"p":"$P1"},1,["$R9"]]',
+			// a reference that is not a plain number
 			'["$A",{"a":{},"p":"$P1"},1,["$R0:1"]]',
-			'["$A",["$G",{"a":"$R1:0","p":"$P1"}],1,["$G",[{}]]]',
-			'["$A",["$G",{"a":{},"p":"$P1"}],1,["$R0:9"]]',
-			'["$A",["$G",{"a":{},"p":"$P1"}],1,["$R0:"]]',
-			'["$A",["$G",{"a":{},"p":"$P1"}],1,["$R:1"]]',
-			'["$A",["$G",{"a":{},"p":"$P1"}],1,["$R0:01"]]',
-			'["$A",["$G",{"a":{},"p":"$P1"}],1,["$R1:0"]]',
-			'["$G",[{},"$R0:1"]]'
+			'["$A",{"a":{},"p":"$P1"},1,["$R:1"]]',
+			'["$A",{"a":{},"p":"$P1"},1,["$R01"]]',
+			'[{},"$R0:1"]'
 		])('rejects %s', (json) => {
 			expect(() => read(json)).toThrow('Invalid input');
 		});
 
 		// `fromViewInfo` throws for a buffer that isn't one, wherever it is
 		test('rejects a view of something that is not a buffer, in another root', () => {
-			expect(() => read('["$A",["$G",{"a":{},"p":"$P1"}],1,["$:Uint8Array","$R0:1"]]')).toThrow(
-				TypeError
-			);
+			expect(() => read('["$A",{"a":{},"p":"$P1"},1,["$:Uint8Array","$R1"]]')).toThrow(TypeError);
 		});
 
 		test('a reviver cannot resolve a promise with a promise', () => {
@@ -739,7 +733,7 @@ describe('reference numbers', () => {
 
 	describe.each(readers)('$name', ({ read }) => {
 		test('a number is written as plain digits', () => {
-			const result = read('["$G",[{},{},{},{},{},{},{},{},{},{},"$R0","$R1","$R10"]]');
+			const result = read('[{},{},{},{},{},{},{},{},{},{},"$R0","$R1","$R10"]');
 
 			expect(result[10]).toBe(result);
 			expect(result[11]).toBe(result[0]);
@@ -751,9 +745,9 @@ describe('reference numbers', () => {
 			(number) => {
 				// a plain reference, then one to the string a box holds and one to a view's buffer
 				for (const json of [
-					`["$G",[{},"$R${number}"]]`,
-					`["$G",["${long}",["$:Object","$R${number}"]]]`,
-					`["$G",["$BAAAA",["$:Uint8Array","$R${number}"]]]`
+					`[{},"$R${number}"]`,
+					`["${long}",["$:Object","$R${number}"]]`,
+					`["$BAAAA",["$:Uint8Array","$R${number}"]]`
 				]) {
 					expect(() => read(json)).toThrow('Invalid input');
 				}
@@ -761,8 +755,8 @@ describe('reference numbers', () => {
 		);
 
 		test('rejects a number that is too large to be one', () => {
-			expect(() => read(`["$G",[{},"$R${'9'.repeat(400)}"]]`)).toThrow('Invalid input');
-			expect(() => read('["$G",[{},"$R4294967296"]]')).toThrow('Invalid input');
+			expect(() => read(`[{},"$R${'9'.repeat(400)}"]`)).toThrow('Invalid input');
+			expect(() => read('[{},"$R4294967296"]')).toThrow('Invalid input');
 		});
 	});
 });
