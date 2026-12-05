@@ -4,6 +4,23 @@ export * from './index.js';
 
 export type { JavaScriptFragment };
 
+/**
+ * Revives a custom type from the payload its reducer returned. Either a
+ * function given the payload, or a two-stage reviver for a type whose payload
+ * can refer back to the value itself
+ */
+export type Reviver = ((payload: any) => any) | TwoStageReviver;
+
+/**
+ * A reviver in two stages. `create` makes the value before its payload is
+ * read, so a reference to the value from inside its own payload is the value
+ * `create` returned. `fill` is then given that value and the complete payload
+ */
+export interface TwoStageReviver<T = any> {
+	create(): T;
+	fill(value: T, payload: any): void;
+}
+
 export type StringValueTag =
 	| 'URL'
 	| 'URLSearchParams'
@@ -89,9 +106,9 @@ export type UnevalReplacer = (
  * Members are named by what they do with the value:
  * - `isXxx`/`hasXxx` — predicates returning booleans
  * - `toXxx` — conversions whose whole result crosses into host JavaScript
- *   (`toPrimitive`, `toISOString`) or into a native container (`toPromise`)
+ *   (`toPrimitive`) or into a native container (`toPromise`)
  * - `xxxOf` — queries returning host data *about* the value (`typeOf`,
- *   `tagOf`, `lengthOf`) or its constituents, which remain in value space
+ *   `tagOf`, `lengthOf`, `timeOf`) or its constituents, which remain in value space
  *   (`valuesOf`, `entriesOf`)
  * - `xxxInfo` — multi-field descriptors mixing host data and constituent
  *   values (`viewInfo`, `regExpInfo`)
@@ -174,10 +191,10 @@ export interface StringifyOperations {
 	unbox(boxed: any): any;
 
 	/**
-	 * Returns the ISO string for a `Date` value, or `''` for an invalid
-	 * date. Equivalent to `date.toISOString()`.
+	 * Returns the time of a `Date` value in milliseconds since 1970, or `NaN`
+	 * for an invalid date. Equivalent to `date.getTime()`.
 	 */
-	toISOString(date: any): string;
+	timeOf(date: any): number;
 
 	/**
 	 * Returns the string form of a `URL`, `URLSearchParams` or `Temporal.*`
@@ -252,15 +269,10 @@ export interface StringifyOperations {
 	 * - `{ kind: 'plain' | 'null-proto', keys }` — a serializable POJO and
 	 *   its own enumerable string keys
 	 * - `{ kind: 'not-plain' }` — a non-POJO (stringify throws)
-	 * - `{ kind: 'symbol-keys' }` — a POJO with enumerable symbol keys
-	 *   (stringify throws)
+	 *
+	 * Symbol keys are not part of a POJO's keys, and are skipped
 	 */
-	shapeOf(
-		value: any
-	):
-		| { kind: 'plain' | 'null-proto'; keys: string[] }
-		| { kind: 'not-plain' }
-		| { kind: 'symbol-keys' };
+	shapeOf(value: any): { kind: 'plain' | 'null-proto'; keys: string[] } | { kind: 'not-plain' };
 
 	/**
 	 * Reads a property from an `Array` or plain-object value. Equivalent to
@@ -276,7 +288,7 @@ export interface DefaultStringifyOperations extends StringifyOperations {
 	toPrimitive(
 		value: undefined | null | boolean | number | bigint | string
 	): undefined | null | boolean | number | bigint | string;
-	toISOString(date: Date): string;
+	timeOf(date: Date): number;
 	regExpInfo(regexp: RegExp): { source: string; flags: string };
 	valuesOf(set: Set<any>): Set<any>;
 	entriesOf(map: Map<any, any>): Map<any, any>;
@@ -299,6 +311,16 @@ export interface StringifyOptions {
 	 * serializing. Omitted members fall back to `defaultStringifyOperations`.
 	 */
 	operations?: Partial<StringifyOperations>;
+
+	/**
+	 * Whether a value that appears more than once is written once and
+	 * referenced after that. Defaults to `true`.
+	 *
+	 * Set this to `false` to produce a payload that `parse` and `unflatten`
+	 * accept with `references: false`. Repeated values are then written out
+	 * in full each time, and a circular reference throws a `DevalueError`.
+	 */
+	references?: boolean;
 }
 
 /**
@@ -324,7 +346,7 @@ export interface StringifyOptions {
  * - `fromXxx` — conversions whose input is entirely host data and whose
  *   result crosses into value space; each is the inverse of the
  *   corresponding `toXxx` (`fromPrimitive` / `toPrimitive`,
- *   `fromISOString` / `toISOString`, `fromStringValue` / `toStringValue`,
+ *   `fromTime` / `timeOf`, `fromStringValue` / `toStringValue`,
  *   `fromArrayBuffer` / `toArrayBuffer`).
  * - `fromXxxInfo` — construction from a multi-field descriptor, the inverse
  *   of the corresponding `xxxInfo` (`fromRegExpInfo` / `regExpInfo`,
@@ -350,11 +372,10 @@ export interface ParseOperations {
 	fromPrimitive(primitive: string | number | boolean | bigint | null | undefined): any;
 
 	/**
-	 * Creates a `Date` from an ISO string. The inverse of `toISOString`.
-	 * An empty string represents an invalid date (as produced for
-	 * `new Date(NaN)`).
+	 * Creates a `Date` from a time in milliseconds since 1970. The inverse
+	 * of `timeOf`. `NaN` is an invalid date.
 	 */
-	fromISOString(iso: string): any;
+	fromTime(time: number): any;
 
 	/**
 	 * Creates a `URL`, `URLSearchParams` or `Temporal.*` value from its
@@ -436,6 +457,23 @@ export interface ParseOperations {
 	createMap(): any;
 
 	/**
+	 * Creates a pending promise, and the functions that settle it. A value
+	 * serialized with `stringifyAsync` is given one wherever it had a promise,
+	 * and `resolve` is called once, with what that promise resolved to,
+	 * before `parse` returns. `reject` isn't called yet: it is there so that
+	 * rejected promises can be supported later without a breaking change.
+	 */
+	createPromise(): { promise: any; resolve: (value: any) => void; reject: (reason: any) => void };
+
+	/**
+	 * Whether `value`, an object or function that a promise resolved to, is a
+	 * thenable. A promise never resolves to one, because resolving with one
+	 * waits for it instead, so `parse` rejects the input: two promises resolved
+	 * with each other, directly or through a reviver, would never settle.
+	 */
+	isThenable(value: any): boolean;
+
+	/**
 	 * Sets an element or property on a value created by `createArray`,
 	 * `createSparseArray`, `createObject` or `createNullPrototypeObject`.
 	 * The inverse of `get`, which likewise serves both arrays and objects.
@@ -454,7 +492,7 @@ export interface DefaultParseOperations extends ParseOperations {
 	fromPrimitive(
 		primitive: string | number | boolean | bigint | null | undefined
 	): string | number | boolean | bigint | null | undefined;
-	fromISOString(iso: string): Date;
+	fromTime(time: number): Date;
 	fromStringValue(tag: StringValueTag, text: string): URL | URLSearchParams | object;
 	fromArrayBuffer(buffer: ArrayBuffer): ArrayBuffer;
 	fromRegExpInfo(source: string, flags: string | undefined): RegExp;
@@ -471,6 +509,12 @@ export interface DefaultParseOperations extends ParseOperations {
 	createNullPrototypeObject(): Record<string, any>;
 	createSet(): Set<any>;
 	createMap(): Map<any, any>;
+	createPromise(): {
+		promise: Promise<any>;
+		resolve: (value: any) => void;
+		reject: (reason: any) => void;
+	};
+	isThenable(value: any): boolean;
 	addValue(set: Set<any>, value: any): void;
 	addEntry(map: Map<any, any>, key: any, value: any): void;
 }
@@ -482,4 +526,18 @@ export interface ParseOptions {
 	 * Omitted members fall back to `defaultParseOperations`.
 	 */
 	operations?: Partial<ParseOperations>;
+
+	/**
+	 * Whether the payload may refer to a value more than once. Defaults to
+	 * `true`.
+	 *
+	 * Set this to `false` when parsing untrusted input. A payload that
+	 * contains references is then rejected, so the result has no repeated
+	 * or circular values and what devalue builds is no larger than the
+	 * payload describes. The payload has to come from `stringify` or
+	 * `stringifyAsync` with `references: false`.
+	 *
+	 * Custom revivers and `operations` are not constrained by this option.
+	 */
+	references?: boolean;
 }

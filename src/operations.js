@@ -1,11 +1,6 @@
+/** @import { DefaultParseOperations, DefaultStringifyOperations } from './types.js' */
 import { MAX_ARRAY_INDEX } from './constants.js';
-import {
-	enumerable_symbols,
-	get_type,
-	is_buffer,
-	is_plain_object,
-	valid_array_indices
-} from './utils.js';
+import { get_type, is_buffer, is_plain_object, valid_array_indices } from './utils.js';
 
 /**
  * Merges caller-provided operation overrides over the defaults. Iterating the
@@ -33,9 +28,6 @@ export function merge_operations(defaults, overrides) {
 /** @type {{ kind: 'not-plain' }} */
 const NOT_PLAIN = /* @__PURE__ */ Object.freeze({ kind: 'not-plain' });
 
-/** @type {{ kind: 'symbol-keys' }} */
-const SYMBOL_KEYS = /* @__PURE__ */ Object.freeze({ kind: 'symbol-keys' });
-
 /**
  * The default implementations of every introspection/extraction operation
  * `stringify` performs on the value being serialized. Each one uses native
@@ -51,7 +43,7 @@ const SYMBOL_KEYS = /* @__PURE__ */ Object.freeze({ kind: 'symbol-keys' });
  * not override a given operation.
  *
  */
-/** @type {import('./types.js').DefaultStringifyOperations} */
+/** @type {DefaultStringifyOperations} */
 const stringify_operations = {
 	identify: (value) => value,
 
@@ -67,7 +59,7 @@ const stringify_operations = {
 
 	unbox: (boxed) => boxed.valueOf(),
 
-	toISOString: (date) => (isNaN(date.getDate()) ? '' : date.toISOString()),
+	timeOf: (date) => date.getTime(),
 
 	toStringValue: (value) => value.toString(),
 
@@ -101,7 +93,6 @@ const stringify_operations = {
 
 	shapeOf: (value) => {
 		if (!is_plain_object(value)) return NOT_PLAIN;
-		if (enumerable_symbols(value).length > 0) return SYMBOL_KEYS;
 
 		return {
 			kind: Object.getPrototypeOf(value) === null ? 'null-proto' : 'plain',
@@ -138,11 +129,11 @@ const shared_array_buffer_byte_length =
  * override a given operation.
  *
  */
-/** @type {import('./types.js').DefaultParseOperations} */
+/** @type {DefaultParseOperations} */
 const parse_operations = {
 	fromPrimitive: (primitive) => primitive,
 
-	fromISOString: (iso) => new Date(iso),
+	fromTime: (time) => new Date(time),
 
 	fromStringValue: (tag, text) => {
 		if (tag === 'URL') return new URL(text);
@@ -199,6 +190,24 @@ const parse_operations = {
 	createObject: () => ({}),
 
 	createNullPrototypeObject: () => Object.create(null),
+
+	// TODO use `Promise.withResolvers` when we drop Node <22 support
+	createPromise: () => {
+		/** @type {(value: any) => void} */
+		let resolve = () => {};
+
+		/** @type {(reason: any) => void} */
+		let reject = () => {};
+
+		const promise = new Promise((fulfil, fail) => {
+			resolve = fulfil;
+			reject = fail;
+		});
+
+		return { promise, resolve, reject };
+	},
+
+	isThenable: (value) => typeof value.then === 'function',
 
 	createSet: () => new Set(),
 

@@ -37,7 +37,7 @@ describe('parse operations option', () => {
 	test('explicitly-undefined overrides fall back to defaults', () => {
 		const result = parse(stringify({ a: 1, when: new Date(1700000000000) }), undefined, {
 			operations: {
-				fromISOString: undefined,
+				fromTime: undefined,
 				set: undefined,
 				createObject: () => ({})
 			}
@@ -58,17 +58,64 @@ describe('parse operations option', () => {
 		expect(result).toEqual(new Map([['k', 'v']]));
 	});
 
+	// plain arrays and objects are only built through the operations when one
+	// of these is overridden, so each has to be enough on its own
+	test.each([
+		{ name: 'createArray', expected: 1 },
+		{ name: 'createObject', expected: 2 },
+		{ name: 'set', expected: 6 },
+		{ name: 'fromPrimitive', expected: 4 }
+	])('$name alone is called for plain values', ({ name, expected }) => {
+		for (const read of [parse, (json, ...rest) => unflatten(JSON.parse(json), ...rest)]) {
+			let calls = 0;
+
+			const result = read('{"a":1,"b":[2,"x"],"c":{"d":null}}', undefined, {
+				operations: {
+					[name]: (...args) => {
+						calls += 1;
+						return defaultParseOperations[name](...args);
+					}
+				}
+			});
+
+			expect(result).toEqual({ a: 1, b: [2, 'x'], c: { d: null } });
+			// createObject: the root and c. set: a, b, b[0], b[1], c and d.
+			// fromPrimitive: 1, 2, "x" and null
+			expect(calls).toEqual(expected);
+		}
+	});
+
+	test('an operation that builds no plain value is still called', () => {
+		let calls = 0;
+
+		const result = parse(
+			stringify({ list: [1, 2], map: new Map([['k', { v: undefined }]]) }),
+			undefined,
+			{
+				operations: {
+					createMap: () => {
+						calls += 1;
+						return new Map();
+					}
+				}
+			}
+		);
+
+		expect(result).toEqual({ list: [1, 2], map: new Map([['k', { v: undefined }]]) });
+		expect(calls).toEqual(1);
+	});
+
 	test('unflatten accepts operations too', () => {
-		const result = unflatten([['Date', '2023-11-14T22:13:20.000Z']], undefined, {
+		const result = unflatten('$D1700000000000', undefined, {
 			operations: {
-				fromISOString: (iso) => `date:${iso}`
+				fromTime: (time) => `date:${time}`
 			}
 		});
 
-		expect(result).toEqual('date:2023-11-14T22:13:20.000Z');
+		expect(result).toEqual('date:1700000000000');
 	});
 
-	test('invalid null-prototype keys are rejected before hydration or assignment', () => {
+	test('__proto__ keys in null-prototype objects are rejected before any assignment', () => {
 		const calls = [];
 		const options = {
 			operations: {
@@ -82,8 +129,8 @@ describe('parse operations option', () => {
 				}
 			}
 		};
-		const json = '[["null",["__proto__"],1],{"isAdmin":2},true]';
-		const message = 'Cannot parse an object with a non-string key';
+		const json = '["$:null",{"__proto__":{"isAdmin":true}}]';
+		const message = 'Cannot parse an object with a `__proto__` property';
 
 		assert.throws(
 			() => parse(json, undefined, options),
@@ -138,7 +185,7 @@ describe('parse operations option', () => {
 describe('sparse arrays', () => {
 	test('createSparseArray produces the declared length without eager allocation', () => {
 		// A tiny payload declaring a huge length must not allocate.
-		const revived = unflatten([[-7, 50_000_000, 3, 1], 'x']);
+		const revived = unflatten(['$S', 50_000_000, 3, 'x']);
 
 		expect(revived.length).toEqual(50_000_000);
 		expect(revived[3]).toEqual('x');
@@ -149,7 +196,7 @@ describe('sparse arrays', () => {
 		/** @type {number[]} */
 		const lengths = [];
 
-		unflatten([[-7, 1234, 3, 1], 'x'], undefined, {
+		unflatten(['$S', 1234, 3, 'x'], undefined, {
 			operations: {
 				createSparseArray(length) {
 					lengths.push(length);
@@ -169,9 +216,15 @@ describe('sparse arrays', () => {
 describe.each([parse, unflatten].map((fn) => ({ fn })))(
 	'$fn.name view backing buffers',
 	({ fn }) => {
-		function revive(values, revivers, options) {
-			return fn(fn === parse ? JSON.stringify(values) : values, revivers, options);
+		function revive(value, revivers, options) {
+			const payload = JSON.stringify(value).includes('"$R') ? ['$G', value] : value;
+			return fn(fn === parse ? JSON.stringify(payload) : payload, revivers, options);
 		}
+
+		// a custom `ArrayBuffer` reviver takes over the built-in type, so it
+		// decides what a view is given as its backing buffer
+		const sparse = [];
+		sparse.length = 1024;
 
 		const constructors = [
 			Int8Array,
@@ -195,15 +248,18 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 				describe.each([{ bounds: [] }, { bounds: [0, 1] }])('bounds=$bounds', ({ bounds }) => {
 					// Keep these lengths small so regressions cannot exhaust memory.
 					test.each([
-						{ payload: [1024] },
-						{ payload: [[-7, 1024]] },
-						{ payload: [{ length: 3 }, 1024] }
-					])('rejects revived lengths and array-like values ($payload)', ({ payload }) => {
+						{ name: 'a length', revived: 1024 },
+						{ name: 'a sparse array', revived: sparse },
+						{ name: 'an array-like', revived: { length: 3 } }
+					])('rejects a backing buffer revived as $name', ({ revived }) => {
 						assert.throws(
 							() =>
-								revive([[Constructor.name, 1, ...bounds], ['ArrayBuffer', 2], ...payload], {
-									ArrayBuffer: (value) => value
-								}),
+								revive(
+									['$:' + Constructor.name, bounds.length ? ['$BAA==', ...bounds] : '$BAA=='],
+									{
+										ArrayBuffer: () => revived
+									}
+								),
 							(error) => error instanceof TypeError
 						);
 					});
@@ -226,9 +282,12 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 						'accepts genuine revived backing buffers (bounds=$bounds)',
 						({ bounds }) => {
 							const buffer = create();
-							const result = revive([[Constructor.name, 1, ...bounds], ['ArrayBuffer', 2], null], {
-								ArrayBuffer: () => buffer
-							});
+							const result = revive(
+								['$:' + Constructor.name, bounds.length ? ['$BAA==', ...bounds] : '$BAA=='],
+								{
+									ArrayBuffer: () => buffer
+								}
+							);
 
 							expect(result instanceof Constructor).toBeTruthy();
 							expect(result.buffer).toBe(buffer);
@@ -267,7 +326,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 			const buffer = create(fake);
 			assert.throws(
 				() =>
-					revive([['Uint8Array', 1], ['ArrayBuffer', 2], null], {
+					revive(['$:Uint8Array', '$BAA=='], {
 						ArrayBuffer: () => buffer
 					}),
 				(error) => error instanceof TypeError
@@ -292,7 +351,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 							[Symbol.toStringTag]: { value: 'Object' }
 						});
 
-						const result = revive([['Uint8Array', 1], ['ArrayBuffer', 2], null], {
+						const result = revive(['$:Uint8Array', '$BAA=='], {
 							ArrayBuffer: () => buffer
 						});
 
@@ -306,16 +365,9 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('validates backing buffers returned by custom operations', () => {
 			assert.throws(
 				() =>
-					revive(
-						[
-							['Uint8Array', 1],
-							['ArrayBuffer', 'AA==']
-						],
-						undefined,
-						{
-							operations: { fromArrayBuffer: () => 1024 }
-						}
-					),
+					revive(['$:Uint8Array', '$BAA=='], undefined, {
+						operations: { fromArrayBuffer: () => 1024 }
+					}),
 				(error) => error instanceof TypeError
 			);
 		});
@@ -323,8 +375,8 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('validates previously revived backing buffers', () => {
 			assert.throws(
 				() =>
-					revive([[1, 3], ['ArrayBuffer', 2], 1024, ['Uint8Array', 1]], {
-						ArrayBuffer: (value) => value
+					revive(['$BAA==', ['$:Uint8Array', '$R1']], {
+						ArrayBuffer: () => 1024
 					}),
 				(error) => error instanceof TypeError
 			);
@@ -333,7 +385,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('allows custom view operations to use opaque revived buffers', () => {
 			const handle = {};
 			const result = revive(
-				[['Uint8Array', 1, 2, 4], ['ArrayBuffer', 2], null],
+				['$:Uint8Array', ['$BAA==', 2, 4]],
 				{ ArrayBuffer: () => handle },
 				{
 					operations: {
@@ -370,7 +422,7 @@ describe('cross-realm operations', () => {
 		);
 
 		return {
-			fromISOString: (iso) => new intrinsics.Date(iso),
+			fromTime: (time) => new intrinsics.Date(time),
 			fromRegExpInfo: (source, flags) => new intrinsics.RegExp(source, flags),
 			createSet: () => new intrinsics.Set(),
 			createMap: () => new intrinsics.Map(),
@@ -505,7 +557,7 @@ describe('tripwire parse operations', () => {
 	/** @type {import('../src/types.js').ParseOperations} */
 	const operations = {
 		fromPrimitive: (primitive) => tripwire(primitive),
-		fromISOString: (iso) => tripwire(new Date(iso)),
+		fromTime: (time) => tripwire(new Date(time)),
 		fromStringValue: (tag, text) => tripwire(defaultParseOperations.fromStringValue(tag, text)),
 		fromArrayBuffer: (buffer) => tripwire(buffer),
 		fromRegExpInfo: (source, flags) => tripwire(new RegExp(source, flags)),
@@ -584,7 +636,7 @@ const raw = (handle) => /** @type {Handle} */ (handle).value;
 /** @type {import('../src/types.js').ParseOperations} */
 const handle_operations = {
 	fromPrimitive: (primitive) => h(primitive),
-	fromISOString: (iso) => h(new Date(iso)),
+	fromTime: (time) => h(new Date(time)),
 	fromRegExpInfo: (source, flags) => h(new RegExp(source, flags)),
 	fromStringValue: (tag, text) => h(defaultParseOperations.fromStringValue(tag, text)),
 	box: (value) => h(Object(raw(value))),
@@ -688,7 +740,7 @@ describe('handle-based parse operations', () => {
 		}
 
 		const revived = parse(
-			'[["Custom",1],"yes"]',
+			'["$:Custom","yes"]',
 			{
 				Custom: (handle) => {
 					expect(handle instanceof Handle).toBeTruthy();
@@ -718,7 +770,7 @@ describe('handle-based parse operations', () => {
 			toPrimitive: (handle) => raw(handle),
 			tagOf: (handle) => defaultStringifyOperations.tagOf(raw(handle)),
 			isThenable: () => false,
-			toISOString: (handle) => defaultStringifyOperations.toISOString(raw(handle)),
+			timeOf: (handle) => defaultStringifyOperations.timeOf(raw(handle)),
 			lengthOf: (handle) => raw(handle).length,
 			hasOwn: (handle, key) => Object.hasOwn(raw(handle), key),
 			indicesOf: (handle) => defaultStringifyOperations.indicesOf(raw(handle)),
