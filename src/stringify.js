@@ -783,7 +783,13 @@ function writer(value, reducers, options, async) {
 		let out = '';
 		let last = 0;
 
-		for (let i = text.indexOf('"$B-'); i !== -1; i = text.indexOf('"$B-', i + 1)) {
+		// the search is for `$B-` and not `"$B-`: a search stops at every place its
+		// first character is, and JSON is full of quotes
+		for (let found = text.indexOf('$B-'); found !== -1; found = text.indexOf('$B-', found + 1)) {
+			// where the quote that opens the string has to be
+			const i = found - 1;
+			if (text.charCodeAt(i) !== 34) continue;
+
 			const before = i === 0 ? 44 : text.charCodeAt(i - 1);
 			if (before !== 91 && before !== 44 && before !== 58) continue;
 
