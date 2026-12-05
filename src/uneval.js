@@ -12,9 +12,7 @@ import {
 	is_buffer,
 	is_plain_object,
 	is_primitive,
-	stringify_sparse_array,
-	stringify_string,
-	valid_array_indices
+	stringify_string
 } from './utils.js';
 
 const unsafe_chars = /[<\b\f\n\r\t\0\u2028\u2029]/g;
@@ -110,18 +108,20 @@ export function uneval(value, replacer) {
 					walk(thing.valueOf());
 					return;
 
+				case 'RegExp':
+					error(`Cannot stringify a RegExp`, thing);
+
 				case 'Number':
 				case 'Boolean':
 				case 'Date':
-				case 'RegExp':
 				case 'URL':
 				case 'URLSearchParams':
 					return;
 
 				case 'Array':
-					// Never scan the logical length of a dictionary-backed sparse array.
-					for (const i of valid_array_indices(thing)) {
-						keys.push(+i);
+					for (let i = 0; i < thing.length; i += 1) {
+						if (!Object.hasOwn(thing, i)) error(`Cannot stringify a sparse array`, thing);
+						keys.push(i);
 						walk(thing[i]);
 						keys.pop();
 					}
@@ -259,13 +259,8 @@ export function uneval(value, replacer) {
 
 					case 'Array': {
 						seen.add(thing);
-						const indices = valid_array_indices(thing);
-						const array =
-							thing.length > 32 + 2 * indices.length
-								? stringify_sparse_array(thing.length)
-								: `Array(${thing.length})`;
-						statements.push(`let ${name}=${array}`);
-						for (const i of indices) {
+						statements.push(`let ${name}=Array(${thing.length})`);
+						for (let i = 0; i < thing.length; i += 1) {
 							statements.push(`${name}[${i}]=${stringify(thing[i])}`);
 						}
 						break;
@@ -363,12 +358,6 @@ export function uneval(value, replacer) {
 			case 'BigInt':
 				return `Object(${stringify(thing.valueOf())})`;
 
-			case 'RegExp':
-				const { source, flags } = thing;
-				return flags
-					? `new RegExp(${stringify_string(source)},"${flags}")`
-					: `new RegExp(${stringify_string(source)})`;
-
 			case 'Date':
 				return `new Date(${thing.getTime()})`;
 
@@ -378,82 +367,8 @@ export function uneval(value, replacer) {
 			case 'URLSearchParams':
 				return `new URLSearchParams(${stringify_string(thing.toString())})`;
 
-			case 'Array': {
-				// For dense arrays (no holes), we iterate normally.
-				// When we encounter the first hole, we collect own indices
-				// to determine the sparseness, then decide between:
-				//   - Array literal with holes: [,"a",,] (default)
-				//   - Object.assign with a sparse-safe allocator (for very sparse arrays)
-				// Only the Object.assign path avoids iterating every slot, which
-				// is what protects against the DoS of e.g. `arr[1000000] = 1`.
-				let has_holes = false;
-
-				let result = '[';
-
-				for (let i = 0; i < thing.length; i += 1) {
-					if (i > 0) result += ',';
-
-					if (Object.hasOwn(thing, i)) {
-						result += stringify(thing[i]);
-					} else if (!has_holes) {
-						// Decide between array literal and Object.assign.
-						//
-						// Array literal: holes are consecutive commas.
-						// For example, [, "a", ,] is written as [,"a",,].
-						// Each hole costs 1 char (a comma).
-						//
-						// Object.assign: populated indices are listed explicitly.
-						// For example, [, "a", ,] would be written as
-						// Object.assign(sparse(3),{1:"a"}), where sparse(n) stands
-						// for the expression emitted by stringify_sparse_array(n).
-						// This avoids paying per-hole, but has fixed overhead for
-						// the allocator and wrapper, plus each index and colon.
-						//
-						// The serialized values are the same size either way, so
-						// the choice comes down to the structural overhead:
-						//
-						//   Array literal overhead:
-						//     1 char per element or hole (comma separators)
-						//     + 2 chars for "[" and "]"
-						//     = L + 2
-						//
-						//   Object.assign overhead:
-						//     "Object.assign("      — 14 chars
-						//     + allocator expression — A chars
-						//     + ",{"                 — 2 chars
-						//     + for each populated element:
-						//       index + ":" + ","   — (d + 2) chars
-						//     + "})"                — 2 chars
-						//     = (18 + A) + P * (d + 2)
-						//
-						// where L is the array length, P is the number of
-						// populated elements, A is the allocator length, and d
-						// is the number of digits in L (an upper bound per index).
-						//
-						// Object.assign is cheaper when:
-						//   (18 + A) + P * (d + 2) < L + 2
-						const populated_keys = valid_array_indices(/** @type {any[]} */ (thing));
-						const population = populated_keys.length;
-						const d = String(thing.length).length;
-						const array = stringify_sparse_array(thing.length);
-
-						const hole_cost = thing.length + 2;
-						const sparse_cost = array.length + 18 + population * (d + 2);
-
-						if (hole_cost > sparse_cost) {
-							const entries = populated_keys.map((k) => `${k}:${stringify(thing[k])}`).join(',');
-							return `Object.assign(${array},{${entries}})`;
-						}
-
-						has_holes = true;
-					}
-					// else: already decided on array literal, hole is just an empty slot
-					// (the comma separator is all we need — no content for this position)
-				}
-
-				const tail = thing.length === 0 || Object.hasOwn(thing, thing.length - 1) ? '' : ',';
-				return result + tail + ']';
-			}
+			case 'Array':
+				return `[${Array.from(thing, stringify).join(',')}]`;
 
 			case 'Set':
 				return `new Set([${Array.from(thing, stringify).join(',')}])`;

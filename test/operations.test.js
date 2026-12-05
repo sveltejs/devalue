@@ -1,11 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import {
-	stringify,
-	stringifyAsync,
-	defaultStringifyOperations,
-	filterArrayIndices,
-	parse
-} from '../src/index.js';
+import { stringify, stringifyAsync, defaultStringifyOperations, parse } from '../src/index.js';
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -331,7 +325,6 @@ const handle_operations = {
 	unbox: (handle) => h(raw(handle).valueOf()),
 	timeOf: (handle) => defaultStringifyOperations.timeOf(raw(handle)),
 	toStringValue: (handle) => raw(handle).toString(),
-	regExpInfo: (handle) => defaultStringifyOperations.regExpInfo(raw(handle)),
 	valuesOf: (handle) => [...raw(handle)].map(h),
 	entriesOf: (handle) => [...raw(handle)].map(([k, v]) => [h(k), h(v)]),
 	viewInfo: (handle) => {
@@ -341,7 +334,6 @@ const handle_operations = {
 	toArrayBuffer: (handle) => raw(handle),
 	lengthOf: (handle) => raw(handle).length,
 	hasOwn: (handle, index) => Object.hasOwn(raw(handle), index),
-	indicesOf: (handle) => defaultStringifyOperations.indicesOf(raw(handle)),
 	shapeOf: (handle) => defaultStringifyOperations.shapeOf(raw(handle)),
 	get: (handle, key) => h(raw(handle)[key])
 };
@@ -370,12 +362,9 @@ describe('handle-based operations', () => {
 		assert_parity({ a: 1, nested: { b: [2, 3] } });
 		assert_parity([1, 'two', { three: 3 }]);
 		assert_parity(new Date(1700000000000));
-		assert_parity(/ab+c/gi);
 		assert_parity(new Map([['k', { v: 1 }]]));
 		assert_parity(new Set([1, 2, 3]));
 		assert_parity(new URL('https://example.com/path?q=1'));
-		// eslint-disable-next-line no-sparse-arrays
-		assert_parity([1, , 3]);
 		assert_parity(Object.assign(Object.create(null), { x: 1 }));
 		assert_parity(new Number(42));
 	});
@@ -561,7 +550,6 @@ const tripwire_operations = {
 	unbox: (value) => tripwire(untrip(value).valueOf()),
 	timeOf: (value) => defaultStringifyOperations.timeOf(untrip(value)),
 	toStringValue: (value) => untrip(value).toString(),
-	regExpInfo: (value) => defaultStringifyOperations.regExpInfo(untrip(value)),
 	valuesOf: (value) => [...untrip(value)].map(tripwire),
 	entriesOf: (value) => [...untrip(value)].map(([k, v]) => [tripwire(k), tripwire(v)]),
 	viewInfo: (value) => {
@@ -571,7 +559,6 @@ const tripwire_operations = {
 	toArrayBuffer: (value) => untrip(value),
 	lengthOf: (value) => untrip(value).length,
 	hasOwn: (value, key) => Object.hasOwn(untrip(value), key),
-	indicesOf: (value) => defaultStringifyOperations.indicesOf(untrip(value)),
 	shapeOf: (value) => defaultStringifyOperations.shapeOf(untrip(value)),
 	get: (value, key) => tripwire(untrip(value)[key])
 };
@@ -600,15 +587,9 @@ describe('tripwire operations (value is never touched)', () => {
 
 		const buffer = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
 
-		const sparse = [];
-		sparse[100] = 'x';
-
 		assert_untouched({ a: 1, nested: { b: [2, 3] }, first: shared, second: shared });
-		// eslint-disable-next-line no-sparse-arrays
-		assert_untouched([1, 'two', { three: 3 }, , 5]);
-		assert_untouched(sparse);
+		assert_untouched([1, 'two', { three: 3 }, 5]);
 		assert_untouched(new Date(1700000000000));
-		assert_untouched(/ab+c/gi);
 		assert_untouched(
 			new Map([
 				['k', { v: 1 }],
@@ -677,44 +658,5 @@ describe('tripwire operations (value is never touched)', () => {
 
 		expect(() => stringify(tripwire({ a: 1 }))).toThrow(/value touched directly/);
 		expect(tripwire_violations.length > 0).toBeTruthy();
-	});
-});
-
-// ---------------------------------------------------------------------------
-// filterArrayIndices helper
-// ---------------------------------------------------------------------------
-
-describe('filterArrayIndices', () => {
-	test('keeps the leading run of valid array indices', () => {
-		expect(filterArrayIndices(['0', '1', '2'])).toEqual(['0', '1', '2']);
-		expect(filterArrayIndices(['0', '2', '7'])).toEqual(['0', '2', '7']);
-		expect(filterArrayIndices([])).toEqual([]);
-	});
-
-	test('trims trailing non-index keys', () => {
-		expect(filterArrayIndices(['0', '1', 'extra'])).toEqual(['0', '1']);
-		expect(filterArrayIndices(['0', 'a', 'b'])).toEqual(['0']);
-		expect(filterArrayIndices(['a', 'b'])).toEqual([]);
-	});
-
-	test('rejects index-like strings that are not valid indices', () => {
-		expect(filterArrayIndices(['0', '01'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '-1'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '1.5'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '4294967295'])).toEqual(['0']);
-	});
-
-	test('does not modify the input', () => {
-		const keys = ['0', '1', 'extra'];
-		filterArrayIndices(keys);
-		expect(keys).toEqual(['0', '1', 'extra']);
-	});
-
-	test('matches the default operation for the same value', () => {
-		const array = [1, 2, 3];
-		array.extra = 'x';
-		expect(filterArrayIndices(Object.keys(array))).toEqual(
-			defaultStringifyOperations.indicesOf(array)
-		);
 	});
 });

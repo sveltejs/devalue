@@ -171,8 +171,6 @@ describe('custom revivers named after built-in types', () => {
 	test.each([
 		{ name: 'Date', value: new Date(1700000000000), given: 1700000000000 },
 		{ name: 'Date', value: new Date(NaN), given: NaN },
-		{ name: 'RegExp', value: /ab+c/gi, given: ['ab+c', 'gi'] },
-		{ name: 'RegExp', value: /a\/b/, given: ['a\\/b', ''] },
 		{ name: 'BigInt', value: 123n, given: '123' },
 		{ name: 'ArrayBuffer', value: new Uint8Array([1, 2, 3]).buffer, given: 'AQID' },
 		{
@@ -472,12 +470,11 @@ describe('stringifyAsync', () => {
 				make: () => [Promise.resolve(undefined), Promise.resolve(-0), Promise.resolve(10n)]
 			},
 			{
-				name: 'inside a sparse array and an object with no prototype',
-				make: () => {
-					const sparse = [];
-					sparse[900] = Promise.resolve('far');
-					return [sparse, Object.assign(Object.create(null), { p: Promise.resolve(1) })];
-				}
+				name: 'inside an array and an object with no prototype',
+				make: () => [
+					[1, 2, Promise.resolve('far')],
+					Object.assign(Object.create(null), { p: Promise.resolve(1) })
+				]
 			},
 			{ name: 'a thenable', make: () => ({ then: (fulfil) => fulfil({ from: 'a thenable' }) }) }
 		])('reads back what went in: $name', async ({ make }) => {
@@ -767,7 +764,7 @@ describe('reference numbers', () => {
 	});
 });
 
-describe('reading dates and sparse arrays', () => {
+describe('reading dates', () => {
 	// the reader does not check a payload beyond what keeps it safe, or what
 	// is no slower to check than to let through
 	const readers = [
@@ -780,23 +777,6 @@ describe('reading dates and sparse arrays', () => {
 	];
 
 	describe.each(readers)('$name', ({ read }) => {
-		// the indices of a sparse array only have to be indices
-		test.each([
-			{ json: '["$S",3,2,"c",0,"a"]', value: ['a', , 'c'] },
-			{ json: '["$S",3,0,"a",0,"b"]', value: ['b', , ,] },
-			{ json: '["$S",1,3,"d"]', value: [, , , 'd'] },
-			{ json: '["$S",3,1]', value: [, undefined, ,] }
-		])('reads $json', ({ json, value }) => {
-			expect(read(json)).toEqual(value);
-		});
-
-		test.each(['["$S",1,"__proto__",{}]', '["$S",3,-1,"a"]', '["$S",3,1.5,"a"]', '["$S",-1]'])(
-			'rejects %s',
-			(json) => {
-				expect(() => read(json)).toThrow('Invalid input');
-			}
-		);
-
 		test.each([
 			{ json: '"$D0"', value: new Date(0) },
 			{ json: '"$D5"', value: new Date(5) },
@@ -847,14 +827,5 @@ describe('reading dates and sparse arrays', () => {
 			const date = new Date(time);
 			expect(parse(stringify(date)).getTime()).toBe(date.getTime());
 		}
-	});
-
-	test('a sparse array is read back from the indices in order', () => {
-		const sparse = [];
-		sparse[2] = 'c';
-		sparse[900] = 'z';
-
-		expect(stringify(sparse)).toBe('["$S",901,2,"c",900,"z"]');
-		expect(parse('["$S",901,2,"c",900,"z"]')).toEqual(sparse);
 	});
 });

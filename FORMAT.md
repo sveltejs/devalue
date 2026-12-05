@@ -57,27 +57,25 @@ stringify({ html: '</script>' });
 
 These markers are single strings. Each one stands for one value.
 
-| Marker            | Value                                      | Example JS value                        | Output                          |
-| ----------------- | ------------------------------------------ | --------------------------------------- | ------------------------------- |
-| `$$...`           | a string that starts with `$`              | `'$5'`                                  | `"$$5"`                         |
-| `$u`              | `undefined`                                | `undefined`                             | `"$u"`                          |
-| `$N`              | `NaN`                                      | `NaN`                                   | `"$N"`                          |
-| `$I`              | `Infinity`                                 | `Infinity`                              | `"$I"`                          |
-| `$i`              | `-Infinity`                                | `-Infinity`                             | `"$i"`                          |
-| `$z`              | `-0`                                       | `-0`                                    | `"$z"`                          |
-| `$h`              | a hole in an array                         | `[1, , 3]`                              | `[1,"$h",3]`                    |
-| `$n<digits>`      | a BigInt                                   | `123n`, `-5n`                           | `"$n123"`, `"$n-5"`             |
-| `$D<ms>`          | a Date                                     | `new Date(1700000000000)`               | `"$D1700000000000"`             |
-| `$D`              | an invalid Date                            | `new Date(NaN)`                         | `"$D"`                          |
-| `$X<flags>/<src>` | a RegExp                                   | `/ab+c/gi`                              | `"$Xgi/ab+c"`                   |
-| `$B<base64>`      | an ArrayBuffer                             | `new Uint8Array([1, 2, 3]).buffer`      | `"$BAQID"`                      |
-| `$U<href>`        | a URL                                      | `new URL('https://example.com/a?b=1')`  | `"$Uhttps://example.com/a?b=1"` |
-| `$Q<text>`        | a URLSearchParams                          | `new URLSearchParams('a=1&b=2')`        | `"$Qa=1&b=2"`                   |
-| `$T<n><text>`     | a Temporal value                           | `Temporal.PlainDate.from('2024-03-15')` | `"$T22024-03-15"`               |
-| `$R<n>`           | a reference, see [References](#references) |                                         |                                 |
-| `$P<n>`           | a promise, see [Promises](#promises)       |                                         |                                 |
+| Marker        | Value                                      | Example JS value                        | Output                          |
+| ------------- | ------------------------------------------ | --------------------------------------- | ------------------------------- |
+| `$$...`       | a string that starts with `$`              | `'$5'`                                  | `"$$5"`                         |
+| `$u`          | `undefined`                                | `undefined`                             | `"$u"`                          |
+| `$N`          | `NaN`                                      | `NaN`                                   | `"$N"`                          |
+| `$I`          | `Infinity`                                 | `Infinity`                              | `"$I"`                          |
+| `$i`          | `-Infinity`                                | `-Infinity`                             | `"$i"`                          |
+| `$z`          | `-0`                                       | `-0`                                    | `"$z"`                          |
+| `$n<digits>`  | a BigInt                                   | `123n`, `-5n`                           | `"$n123"`, `"$n-5"`             |
+| `$D<ms>`      | a Date                                     | `new Date(1700000000000)`               | `"$D1700000000000"`             |
+| `$D`          | an invalid Date                            | `new Date(NaN)`                         | `"$D"`                          |
+| `$B<base64>`  | an ArrayBuffer                             | `new Uint8Array([1, 2, 3]).buffer`      | `"$BAQID"`                      |
+| `$U<href>`    | a URL                                      | `new URL('https://example.com/a?b=1')`  | `"$Uhttps://example.com/a?b=1"` |
+| `$Q<text>`    | a URLSearchParams                          | `new URLSearchParams('a=1&b=2')`        | `"$Qa=1&b=2"`                   |
+| `$T<n><text>` | a Temporal value                           | `Temporal.PlainDate.from('2024-03-15')` | `"$T22024-03-15"`               |
+| `$R<n>`       | a reference, see [References](#references) |                                         |                                 |
+| `$P<n>`       | a promise, see [Promises](#promises)       |                                         |                                 |
 
-`$u`, `$N`, `$I`, `$i`, `$z` and `$h` are exactly two characters. Anything after them, as in `"$uu"`, is rejected.
+`$u`, `$N`, `$I`, `$i` and `$z` are exactly two characters. Anything after them, as in `"$uu"`, is rejected.
 
 `undefined` is written wherever it appears, including as an object property, so `{ a: undefined }` becomes `{"a":"$u"}`. That is how `devalue` tells a missing property apart from one that is set to `undefined`.
 
@@ -91,15 +89,6 @@ stringify(new Date(NaN)); // "$D"
 ```
 
 The reader reads the digits after `$D`, with an optional leading `-`, and doesn't check them further. Anything else gives an invalid Date, not an error: a leading zero as in `"$D05"`, text such as `"$D2020-01-01"`, or a time past the largest a Date can hold. A writer should only write plain digits.
-
-### Regular expressions
-
-A RegExp is `$X`, then its flags, then `/`, then its source. Flags never contain `/`, so the reader splits at the first `/` and everything after it is the source, even if it contains more slashes:
-
-```js
-stringify(/ab+c/gi); // "$Xgi/ab+c"
-stringify(/a\/b/); // "$X/a\\/b"   (the string $X/a\/b)
-```
 
 ### ArrayBuffers
 
@@ -246,41 +235,68 @@ A reviver named after a built-in type takes that type over. It is given what the
 | `null`                                                               | a plain object with the same properties                                         |
 | `Uint8Array`, `DataView` and the other views                         | the `ArrayBuffer`, or `[buffer, byteOffset, length]`                            |
 | `Date`                                                               | the time in milliseconds, such as `1700000000000`, or `NaN` for an invalid date |
-| `RegExp`                                                             | `[source, flags]`, for example `['ab+c', 'gi']`                                 |
 | `BigInt`                                                             | the digits as a string                                                          |
 | `ArrayBuffer`                                                        | the base64 text                                                                 |
 | `URL`, `URLSearchParams`, `Temporal.Duration`, `Temporal.Instant`, … | the text after the marker                                                       |
 
 This works because every tagged array has exactly one payload. A built-in is read the same way as a custom type, and it is numbered the same way too (see below), so references after it point at the same values whether or not a reviver takes it over.
 
-## Holes and sparse arrays
+## Regular expressions
 
-A hole is an array slot that has never been set, as in `[1, , 3]`. It is not the same as `undefined`. Holes can be written in two ways, and the writer picks whichever is shorter.
+By default the format has no way to write a regular expression. They are rare in application data, and a regular expression is code, not data. Some patterns take exponential time on the right input. `/(a+)+$/` tested against 32 `a`s followed by a `b` runs for minutes, and each extra `a` doubles the time. A payload that delivers a pattern, if the receiver runs it on input someone else controls, lets that someone tie up the process.
 
-1. Inline, with `"$h"` in each empty slot:
+So without help, the writers (`stringify`, `stringifyAsync` and `uneval`) throw:
 
-   ```js
-   stringify([1, , 3, , 5]); // [1,"$h",3,"$h",5]
-   ```
+```js
+stringify(/ab+c/gi); // throws DevalueError: Cannot stringify a RegExp
+```
 
-2. As a sparse array, `["$S", length, index, value, index, value, ...]`, which lists only the slots that are set:
+### Opting in
 
-   ```js
-   const sparse = [];
-   sparse[2] = 'c';
-   sparse[900] = 'z';
+> [!WARNING]
+> You should almost never pass `regexpReviver` to `parse` or `unflatten` when the payload comes from a source you don't trust, such as a request body. A regular expression from an attacker can still tie up your process when you run it. Use it for data you produced yourself, such as a server sending values to its own client.
 
-   stringify(sparse); // ["$S",901,2,"c",900,"z"]
-   stringify(new Array(3)); // ["$S",3]
-   stringify([1, , , , , , , 6]); // ["$S",8,0,1,7,6]
-   ```
+devalue exports a reducer and a reviver that write a RegExp as an ordinary custom type, so the format itself stays the same:
 
-The writer compares the cost of each form. Inline holes cost 5 characters each (`"$h",`). The sparse form costs 6 characters, plus the digits of the length, plus the digits of the length plus one for every slot that is set. If the holes cost more, the sparse form is used. The sparse form also means a writer never has to visit every index of an array like `a[1000000] = 1`.
+| Type   | Tagged array                    | Reducer         | Reviver         |
+| ------ | ------------------------------- | --------------- | --------------- |
+| RegExp | `["$:RegExp", [source, flags]]` | `regexpReducer` | `regexpReviver` |
 
-Rules for readers:
+For `uneval` there is `regexpReplacer`.
 
-- `"$h"` is only allowed directly inside an ordinary array. It is rejected anywhere else: as a root, as an object property, inside a Set or Map payload, or as a value in a sparse array.
-- In `$S`, the length is a whole number from 0 to 2³² − 1, and each index is a whole number from 0 to 2³² − 2. The writer writes indices below the length, in increasing order, each followed by its value. The reader only checks that the length is a length and each index is an index; anything else is up to the array, so an index past the length makes the array longer, and a repeated index keeps the last value.
+```js
+import { stringify, parse, regexpReducer, regexpReviver } from 'devalue';
+
+stringify(/ab+c/gi, { RegExp: regexpReducer }); // ["$:RegExp",["ab+c","gi"]]
+parse('["$:RegExp",["ab+c","gi"]]', { RegExp: regexpReviver }); // /ab+c/gi
+```
+
+The payload is `[source, flags]`, which the reviver passes to `new RegExp(source, flags)`. A RegExp with no flags has `""` as its flags:
+
+```js
+stringify(/a\/b/, { RegExp: regexpReducer }); // ["$:RegExp",["a\\/b",""]]
+```
+
+A reader without the reviver sees an ordinary custom type it doesn't know, and throws `Unknown type RegExp`.
+
+Because it is a custom type, a RegExp is numbered like any other custom value. The value takes one number, and its payload array takes the next. So here 1 is the RegExp and 2 is its payload:
+
+```js
+const rx = /ab+c/gi;
+stringify([rx, rx], { RegExp: regexpReducer }); // ["$G",[["$:RegExp",["ab+c","gi"]],"$R1"]]
+```
+
+## Sparse arrays
+
+Sparse arrays aren't supported, and there is no helper to opt in. A sparse array is an array with holes: slots that have never been set, as in `[1, , 3]`. Holes behave differently from `undefined`. `forEach` and `map` skip them, `in` says they aren't there, and `JSON.stringify` writes them as `null`. Their length is just a number, so a tiny payload could describe an array with a length of four billion, and ordinary code that loops up to `length` would then do billions of steps. Reading one also means setting elements by index, and readers that didn't check those indices have let a payload set `__proto__` and replace an array's prototype.
+
+The writers throw at the first hole:
+
+```js
+stringify([1, , 3]); // throws DevalueError: Cannot stringify a sparse array
+```
+
+If you need them anyway, write your own reducer and reviver. A tag such as `["$:SparseArray", ...]` is then an ordinary custom type, and without your reviver the reader throws `Unknown type SparseArray`. Your reviver has to make the checks above itself.
 
 ## References
 
@@ -322,7 +338,7 @@ Within a wrapped root, the reader numbers values in the order it meets them as i
 
 These get a number:
 
-- Every object, including arrays, sparse arrays, Dates, RegExps, URLs, URLSearchParams, Temporal values, ArrayBuffers (`$B`), Maps, Sets, boxed primitives, null-prototype objects, typed arrays and DataViews.
+- Every object, including arrays, Dates, URLs, URLSearchParams, Temporal values, ArrayBuffers (`$B`), Maps, Sets, boxed primitives, null-prototype objects, typed arrays and DataViews.
 - Every custom value.
 - Every string at least 32 characters long (`MIN_SHARED_STRING`, counted in UTF-16 code units, as JavaScript's `length` counts them). The first time such a string appears it is written out. After that it is a reference.
 - The payload inside a tagged array, if it is an object or array. It takes the number right after its owner. So the array inside `["$:Map", [...]]`, the array inside `["$:Set", [...]]`, the `[buffer, byteOffset, length]` array of a partial view and the object inside `["$:null", {...}]` each take one number. A custom type's payload is numbered in the same way.
@@ -527,12 +543,10 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 ### Unknown or badly formed markers
 
 - An unknown marker, such as `"$?"`, or a two-character marker with more after it, such as `"$uu"`.
-- `"$Xgi"`: a RegExp with no `/`.
 - `"$T"` or `"$T9x"`: a Temporal digit that is missing or outside 0 to 7.
 
 ### Markers in the wrong place
 
-- `"$h"` anywhere except directly inside an ordinary array: `"$h"`, `{"a":"$h"}`, `["$:Set",["$h"]]`.
 - `$G` anywhere except the top of a root, or with other than one value: `["$G"]`, `["$G",1,2]`, `[["$G",{}]]`, `["$G",["$G",{}]]`.
 - `$A` anywhere except the very top: `[["$A",1]]`.
 - `$P` when there is no `$A`: `"$P1"`, `["$P1"]`.
@@ -558,7 +572,6 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 - **Typed arrays only accept a real buffer.** Without this check, `["$:Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$:Uint8Array",1000000000]`, `["$:Uint8Array",{"length":2}]`, `["$:Uint8Array","AQID"]`, a reference to a non-buffer `["$G",[{},["$:Uint8Array","$R1"]]]` and a reference to itself `["$G",["$:Uint8Array","$R0"]]`. The reader rejects bounds after the tag, `["$:Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$:Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
 - **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$:null` too, throws `Cannot parse an object with a __proto__ property`. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
-- **Sparse arrays only hold elements, and their length costs nothing.** The length has to be a valid array length and every index a valid array index, so nothing else, such as `__proto__`, can be set: `["$S",-3]`, `["$S",1.5]`, `["$S",5,-1,1]`, `["$S",1,"__proto__",{}]`. The length comes from the input instead of being limited by its size, so the reader builds the array without allocating memory in proportion to the length.
 - **Promise ids are whole numbers of at least 1.** 0 is the main root, so a result for promise 0 would replace the root that `"$R0:n"` points into. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
 - **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,["$G","$P1"]]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]`.
 - **`$A` has the right shape.** It needs a root plus whole `id, result` pairs: `["$A"]`, `["$A","$P1",1]` and `["$A","$P1",1,5,2]` are rejected.
@@ -568,7 +581,6 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 Some markers are passed straight to a JavaScript constructor, which decides what to accept. A writer should not rely on any of this:
 
 - `$n` text goes to `BigInt()`. `"$n"` reads as `0n`, `"$n0x10"` as `16n`, and `"$nabc"` throws `BigInt`'s own `SyntaxError`.
-- `$X` flags go to `RegExp`, which throws a `SyntaxError` for flags it does not know.
 - `$U` text goes to `new URL()`, which throws a `TypeError` for an invalid URL.
 - `$B` text goes to the platform's base64 decoder, which may be lenient.
 - `$T` needs a global `Temporal`, or reading throws a `ReferenceError`.

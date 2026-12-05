@@ -15,10 +15,8 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 // nothing special in it is its own output. Everything else starts with `$`:
 //   "$$..."            a string that starts with `$`
 //   "$u" "$N" "$I" "$i" "$z"   undefined, NaN, Infinity, -Infinity, -0
-//   "$h"               a hole in an array
 //   "$n123"            BigInt
 //   "$D1700000000000"  Date, as milliseconds. "$D" is an invalid date
-//   "$Xgi/ab+c"        RegExp, flags then source
 //   "$B<base64>"       ArrayBuffer
 //   "$U..." "$Q..."    URL, URLSearchParams
 //   "$T<0-7>..."       Temporal, see TEMPORAL_TYPES
@@ -30,7 +28,6 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //   ["$:Object", primitive]     a boxed primitive
 //   ["$:null", {...}]           an object with a null prototype
 //   ["$:Uint8Array", buffer]    or [buffer, byteOffset, length] for part of one
-//   ["$S", length, index, value, ...]  a sparse array
 //
 // A root whose values are referred to with `$R` is wrapped as
 // ["$G", value]. In such a root the reader numbers values as it meets
@@ -60,6 +57,7 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 const CIRCULAR = 'Cannot stringify a circular reference when `references` is `false`';
 const THENABLE = 'Cannot stringify a Promise or thenable — use stringifyAsync instead';
 const PROTO = 'Cannot stringify objects with __proto__ keys';
+const SPARSE = 'Cannot stringify a sparse array';
 
 function noop() {}
 
@@ -412,9 +410,7 @@ function writer(value, reducers, options, async) {
 		for (let i = 0; i < length; i += 1) {
 			const child = thing[i];
 
-			if (child === undefined && !Object.hasOwn(thing, i)) {
-				return holey(thing, out === thing ? thing.slice(0, i) : out, i);
-			}
+			if (child === undefined && !Object.hasOwn(thing, i)) error(SPARSE, thing);
 
 			const replaced = at(i, child);
 
@@ -438,53 +434,14 @@ function writer(value, reducers, options, async) {
 
 		const length = ops.lengthOf(thing);
 
-		// a hole ends this and hands over to `holey`
-		let first_hole = 0;
-		while (first_hole < length && ops.hasOwn(thing, first_hole)) first_hole += 1;
-
 		/** @type {any[]} */
 		const out = [];
-		for (let i = 0; i < first_hole; i += 1) out.push(at(i, ops.get(thing, i)));
-
-		return first_hole < length ? holey(thing, out, first_hole) : out;
-	}
-
-	/**
-	 * Called at the first hole in an array. Either every hole is written as
-	 * `"$h"`, or only the populated indices are written. Only the second
-	 * avoids visiting every index, which matters for e.g. `array[1000000] = 1`
-	 * @param {any} thing
-	 * @param {any[]} done what was written for the indices before `start`
-	 * @param {number} start
-	 * @returns {any}
-	 */
-	function holey(thing, done, start) {
-		const length = ops.lengthOf(thing);
-		const populated = ops.indicesOf(thing);
-		const digits = String(length).length;
-
-		// a hole costs `"$h",`. the sparse form costs `"$S",` and the length, then an index per value
-		const hole_cost = (length - populated.length) * 5;
-		const sparse_cost = 6 + digits + populated.length * (digits + 1);
-
-		if (hole_cost > sparse_cost) {
-			// index, value, index, value
-			const out = ['$S', length];
-
-			for (let i = 0; i < populated.length; i += 1) {
-				const key = populated[i];
-				const index = +key;
-				out.push(index, index < start ? done[index] : at(index, ops.get(thing, key)));
-			}
-
-			return out;
+		for (let i = 0; i < length; i += 1) {
+			if (!ops.hasOwn(thing, i)) error(SPARSE, thing);
+			out.push(at(i, ops.get(thing, i)));
 		}
 
-		for (let i = start; i < length; i += 1) {
-			done.push(ops.hasOwn(thing, i) ? at(i, ops.get(thing, i)) : '$h');
-		}
-
-		return done;
+		return out;
 	}
 
 	/**
@@ -662,11 +619,9 @@ function writer(value, reducers, options, async) {
 					out = '$Q' + ops.toStringValue(thing);
 					break;
 
-				case 'RegExp': {
-					const { source, flags } = ops.regExpInfo(thing);
-					out = '$X' + flags + '/' + source;
-					break;
-				}
+				// `error` throws, so this doesn't fall through
+				case 'RegExp':
+					error(`Cannot stringify a RegExp`, thing);
 
 				case 'Array':
 					out = array(thing);

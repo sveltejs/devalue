@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict';
 import * as vm from 'vm';
 import { describe, test, expect } from 'vitest';
-import { uneval, unflatten, parse, stringify, stringifyAsync } from '../src/index.js';
+import {
+	uneval,
+	unflatten,
+	parse,
+	stringify,
+	stringifyAsync,
+	regexpReplacer,
+	regexpReducer,
+	regexpReviver
+} from '../src/index.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
+
+// regular expressions are only supported through these helpers
+const regexps = {
+	regexps: true,
+	replacer: regexpReplacer,
+	reducers: { RegExp: regexpReducer },
+	revivers: { RegExp: regexpReviver }
+};
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -203,9 +220,10 @@ const fixtures = {
 	basics: [
 		{
 			name: 'RegExp',
+			...regexps,
 			value: /regexp/gim,
 			js: 'new RegExp("regexp","gim")',
-			json: '"$Xgim/regexp"'
+			json: '["$:RegExp",["regexp","gim"]]'
 		},
 		{
 			name: 'Date',
@@ -244,50 +262,6 @@ const fixtures = {
 			js: '[]',
 			json: '[]'
 		},
-		{
-			name: 'Array (sparse)',
-			value: [, 'b', ,],
-			js: '[,"b",,]',
-			json: '["$S",3,1,"b"]',
-			validate: (value) => {
-				expect(value.length).toBe(3);
-				expect(Object.keys(value)).toEqual(['1']);
-				expect(value[1]).toBe('b');
-			}
-		},
-		((arr) => {
-			arr[1000000] = 'x';
-			return {
-				name: 'Array (very sparse)',
-				value: arr,
-				js: `Object.assign((function(a){a[4294967294]=0;delete a[4294967294];a.length=1000001;return a}([])),{1000000:"x"})`,
-				json: '["$S",1000001,1000000,"x"]',
-				validate: (value) => {
-					expect(value.length).toBe(1000001);
-					expect(value[1000000]).toBe('x');
-					expect(!(0 in value)).toBeTruthy();
-					expect(!(999999 in value)).toBeTruthy();
-				}
-			};
-		})([]),
-		((arr) => {
-			arr[10] = 'a';
-			arr[20] = 'b';
-			return {
-				name: 'Array (very sparse, multiple values)',
-				value: arr,
-				js: `[,,,,,,,,,,"a",,,,,,,,,,"b"]`,
-				json: '["$S",21,10,"a",20,"b"]',
-				validate: (value) => {
-					expect(value.length).toBe(21);
-					expect(value[10]).toBe('a');
-					expect(value[20]).toBe('b');
-					expect(!(0 in value)).toBeTruthy();
-					expect(!(9 in value)).toBeTruthy();
-					expect(!(11 in value)).toBeTruthy();
-				}
-			};
-		})([]),
 		{
 			name: 'Object',
 			value: { foo: 'bar', 'x-y': 'z' },
@@ -710,9 +684,10 @@ const fixtures = {
 
 		{
 			name: 'RegExp (repetition)',
+			...regexps,
 			value: ((regexp) => [regexp, regexp])(/regexp/),
 			js: '(function(){let a=new RegExp("regexp");return [a,a]}())',
-			json: '["$G",["$X/regexp","$R1"]]',
+			json: '["$G",[["$:RegExp",["regexp",""]],"$R1"]]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -914,18 +889,20 @@ const fixtures = {
 		},
 		{
 			name: 'Dangerous regex',
+			...regexps,
 			value: /[</script><script>alert('xss')//]/,
 			js: `new RegExp("[\\u003C/script>\\u003Cscript>alert('xss')//]")`,
-			json: '"$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]"'
+			json: '["$:RegExp",["[\\u003C/script>\\u003Cscript>alert(\'xss\')//]",""]]'
 		},
 		{
 			name: 'Dangerous regex',
+			...regexps,
 			value: (() => {
 				const regex = /[</script><script>alert('xss')//]/;
 				return [regex, regex];
 			})(),
 			js: `(function(){let a=new RegExp("[\\u003C/script>\\u003Cscript>alert('xss')//]");return [a,a]}())`,
-			json: '["$G",["$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]","$R1"]]',
+			json: '["$G",[["$:RegExp",["[\\u003C/script>\\u003Cscript>alert(\'xss\')//]",""]],"$R1"]]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.source).toBe("[</script><script>alert('xss')//]");
@@ -1747,6 +1724,28 @@ describe.each(Object.entries(fixtures))('unflatten: %s', (_name, tests) => {
 	});
 });
 
+describe('fixtures that need the RegExp helpers', () => {
+	const cases = Object.values(fixtures)
+		.flat()
+		.filter((t) => t.regexps);
+
+	test('there are some', () => {
+		expect(cases.length).toBe(4);
+	});
+
+	test.each(cases.map((t) => [t.name, t]))('are rejected without them: %s', async (_name, t) => {
+		expect(() => uneval(t.value)).toThrow('Cannot stringify a RegExp');
+		expect(() => stringify(t.value)).toThrow('Cannot stringify a RegExp');
+		await expect(stringifyAsync(t.value)).rejects.toThrow('Cannot stringify a RegExp');
+		expect(() => parse(t.json)).toThrow('Unknown type RegExp');
+	});
+
+	test('regexpReducer handles a RegExp from another realm', () => {
+		const regexp = vm.runInNewContext('/a+b/gi');
+		expect(stringify(regexp, { RegExp: regexpReducer })).toBe('["$:RegExp",["a+b","gi"]]');
+	});
+});
+
 const invalid = [
 	{
 		name: 'typed array with non-ArrayBuffer input',
@@ -1882,41 +1881,6 @@ const invalid = [
 		message: 'Cannot parse an object with a `__proto__` property'
 	},
 	{
-		name: 'sparse array prototype pollution',
-		json: '["$S",1,"__proto__",{}]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array non-integer index',
-		json: '["$S",5,"foo",1]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array negative index',
-		json: '["$S",5,-1,1]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array non-integer length',
-		json: '["$S","abc"]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array negative length',
-		json: '["$S",-3]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array float length',
-		json: '["$S",1.5]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array float index',
-		json: '["$S",5,1.5,1]',
-		message: 'Invalid input'
-	},
-	{
 		name: 'prototype pollution via null-prototype object',
 		json: '["$:null",{"__proto__":1}]',
 		message: 'Cannot parse an object with a `__proto__` property'
@@ -1975,11 +1939,6 @@ const invalid = [
 	{
 		name: 'Map with a missing value',
 		json: '["$:Map",[1]]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'RegExp without a separator',
-		json: '"$Xgi"',
 		message: 'Invalid input'
 	},
 	{
@@ -2264,81 +2223,62 @@ describe.each([uneval, stringify].map((fn) => ({ fn })))('$fn.name', ({ fn }) =>
 	});
 });
 
-test('handles very sparse arrays efficiently', () => {
-	const arr = [];
-	arr[1_000_000] = 'x';
+describe('sparse arrays are not supported by default', () => {
+	/** @param {() => unknown} fn */
+	function rejects(fn) {
+		const start = performance.now();
+		expect(fn).toThrow('Cannot stringify a sparse array');
+		// the first hole is enough, so the length is never scanned
+		expect(performance.now() - start).toBeLessThan(100);
+	}
 
-	// This should complete nearly instantly, not iterate 1M times
-	const start = performance.now();
-	const json = stringify(arr);
-	const elapsed = performance.now() - start;
+	test.each([
+		{ array: [, 'b', ,] },
+		{ array: [1, , 3] },
+		{ array: [1, ,] },
+		{ array: Object.assign([], { 1_000_000: 'x' }) },
+		{ array: Object.assign([42], { length: 2 ** 32 - 1 }) }
+	])('rejects %#', ({ array }) => {
+		rejects(() => stringify(array));
+		rejects(() => uneval(array));
+		rejects(() => stringify(array, undefined, { references: false }));
+		// custom operations take the slow path
+		rejects(() => stringify(array, undefined, { operations: {} }));
+	});
 
-	expect(elapsed < 100, `stringify took ${elapsed}ms, expected < 100ms`).toBeTruthy();
+	test('stringifyAsync rejects sparse arrays', async () => {
+		await expect(stringifyAsync({ a: [1, , 3] })).rejects.toThrow(
+			'Cannot stringify a sparse array'
+		);
+	});
 
-	// Verify round-trip
-	const result = parse(json);
-	expect(result.length).toBe(1_000_001);
-	expect(result[1_000_000]).toBe('x');
-	expect(!(0 in result)).toBeTruthy();
+	test.each([uneval, stringify])('$name reports the path of a sparse array', (fn) => {
+		const array = [];
+		array[99_999_999] = 1;
+		const root = { array };
 
-	// Verify uneval too
-	const start2 = performance.now();
-	const js = uneval(arr);
-	const elapsed2 = performance.now() - start2;
-	expect(elapsed2 < 100, `uneval took ${elapsed2}ms, expected < 100ms`).toBeTruthy();
+		assert.throws(
+			() => fn(root),
+			(error) =>
+				error.name === 'DevalueError' &&
+				error.path === '.array' &&
+				error.value === array &&
+				error.root === root
+		);
+	});
+
+	test.each(['"$h"', '[1,"$h"]', '["$S",3,1,"b"]', '["$:SparseArray",[3,1,["b"]]]'])(
+		'parse rejects %s',
+		(json) => {
+			expect(() => parse(json)).toThrow();
+			expect(() => unflatten(JSON.parse(json))).toThrow();
+		}
+	);
 });
 
-test.each(['empty', 'single', 'shared', 'cyclic'])(
-	'uneval does not scan sparse array holes (%s)',
-	(kind) => {
-		const length = 2 ** 32 - 1;
-		const index = length - 1;
-		const array = parse(kind === 'empty' ? `["$S",${length}]` : `["$S",${length},${index},42]`);
-
-		// Count property probes rather than relying on wall-clock timings. This
-		// also bounds the work if either traversal regresses to scanning holes.
-		let probes = 0;
-		function probe() {
-			expect(++probes <= 100, 'uneval should only inspect populated indices').toBeTruthy();
-		}
-
-		const proxy = new Proxy(array, {
-			get(target, key, receiver) {
-				probe();
-				return Reflect.get(target, key, receiver);
-			},
-			has(target, key) {
-				probe();
-				return Reflect.has(target, key);
-			},
-			getOwnPropertyDescriptor(target, key) {
-				probe();
-				return Reflect.getOwnPropertyDescriptor(target, key);
-			}
-		});
-
-		if (kind === 'cyclic') array[index] = proxy;
-
-		const js = uneval(kind === 'shared' ? [proxy, proxy] : proxy);
-		expect(js.length < 150, 'sparse output should stay compact').toBeTruthy();
-		const result = (0, eval)(js);
-		const restored = kind === 'shared' ? result[0] : result;
-
-		expect(restored.length).toBe(length);
-		expect(Object.keys(restored)).toStrictEqual(kind === 'empty' ? [] : [String(index)]);
-		if (kind !== 'empty') expect(restored[index]).toBe(kind === 'cyclic' ? restored : 42);
-		if (kind === 'shared') expect(result[0]).toBe(result[1]);
-	}
-);
-
-test.each([
-	{ length: 3, shared: false },
-	{ length: 3, shared: true },
-	{ length: 1000, shared: false },
-	{ length: 1000, shared: true }
-])(
-	'uneval ignores inherited array elements (length=$length, shared=$shared)',
-	({ length, shared }) => {
+test.each([{ length: 3 }, { length: 1000 }])(
+	'sparse arrays are rejected without reading inherited array elements (length=$length)',
+	({ length }) => {
 		const proto = Object.create(Array.prototype);
 		for (const index of [1, length - 1]) {
 			Object.defineProperty(proto, index, {
@@ -2352,12 +2292,8 @@ test.each([
 		array.length = length;
 		Object.setPrototypeOf(array, proto);
 
-		const result = (0, eval)(uneval(shared ? [array, array] : array));
-		const restored = shared ? result[0] : result;
-		expect(restored.length).toBe(length);
-		expect(Object.keys(restored)).toStrictEqual(['0']);
-		expect(restored[0]).toBe(42);
-		if (shared) expect(result[0]).toBe(result[1]);
+		expect(() => uneval(array)).toThrow('Cannot stringify a sparse array');
+		expect(() => stringify(array)).toThrow('Cannot stringify a sparse array');
 	}
 );
 
@@ -2375,100 +2311,6 @@ test('uneval ignores non-index properties on shared arrays', () => {
 	const result = (0, eval)(uneval([array, array]));
 	expect(result).toStrictEqual([[42], [42]]);
 	expect(result[0]).toBe(result[1]);
-});
-
-test('uneval reports the path of invalid sparse array elements', () => {
-	const array = [];
-	const value = () => {};
-	array[99_999_999] = value;
-	const root = { array };
-
-	assert.throws(
-		() => uneval(root),
-		(error) =>
-			error.name === 'DevalueError' &&
-			error.path === '.array[99999999]' &&
-			error.value === value &&
-			error.root === root
-	);
-});
-
-test('ignores non-numeric array properties in dense encoding', () => {
-	// Dense path (few holes — array literal / "$h" encoding wins)
-	const arr = [, 'a', , 'b'];
-	arr.foo = 'should be ignored';
-	arr.bar = 42;
-
-	// uneval — should produce the holey literal, no mention of "foo" or "bar"
-	const js = uneval(arr);
-	expect(!js.includes('foo'), `uneval output should not contain "foo": ${js}`).toBeTruthy();
-	expect(!js.includes('bar'), `uneval output should not contain "bar": ${js}`).toBeTruthy();
-	expect(
-		!js.includes('should be ignored'),
-		`uneval output should not contain non-numeric value: ${js}`
-	).toBeTruthy();
-	const evaled = (0, eval)(js);
-	expect(evaled.length).toBe(4);
-	expect(evaled[1]).toBe('a');
-	expect(evaled[3]).toBe('b');
-	expect(!(0 in evaled)).toBeTruthy();
-
-	// stringify — should produce "$h" encoding, no mention of "foo" or "bar"
-	const json = stringify(arr);
-	expect(!json.includes('foo'), `stringify output should not contain "foo": ${json}`).toBeTruthy();
-	expect(!json.includes('bar'), `stringify output should not contain "bar": ${json}`).toBeTruthy();
-	const parsed = parse(json);
-	expect(parsed.length).toBe(4);
-	expect(parsed[1]).toBe('a');
-	expect(parsed[3]).toBe('b');
-	expect(!(0 in parsed)).toBeTruthy();
-});
-
-test.each([{ arr: [1, , 3] }, { arr: [1, ,] }, { arr: [1, , , 4] }, { arr: [1, 2, , 4] }])(
-	'uneval round-trips sparse arrays whose first hole is not at index 0 ($arr)',
-	({ arr }) => {
-		const evaled = (0, eval)(uneval(arr));
-		expect(evaled.length, `length for keys ${Object.keys(arr).join(',')}`).toBe(arr.length);
-		expect(Object.keys(evaled)).toEqual(Object.keys(arr));
-		for (const k of Object.keys(arr)) {
-			expect(evaled[k]).toBe(arr[k]);
-		}
-	}
-);
-
-test('ignores non-numeric array properties in sparse encoding', () => {
-	// Sparse path (very sparse — Object.assign / "$S" encoding wins)
-	const arr = [];
-	arr[1_000_000] = 'x';
-	arr.foo = 'should be ignored';
-	arr.bar = 42;
-
-	// uneval — should produce Object.assign form, no mention of "foo" or "bar"
-	const js = uneval(arr);
-	expect(!js.includes('foo'), `uneval output should not contain "foo": ${js}`).toBeTruthy();
-	expect(!js.includes('bar'), `uneval output should not contain "bar": ${js}`).toBeTruthy();
-	expect(
-		!js.includes('should be ignored'),
-		`uneval output should not contain non-numeric value: ${js}`
-	).toBeTruthy();
-	expect(
-		js.includes('Object.assign'),
-		`uneval should use Object.assign for very sparse arrays`
-	).toBeTruthy();
-	const evaled = (0, eval)(js);
-	expect(evaled.length).toBe(1_000_001);
-	expect(evaled[1_000_000]).toBe('x');
-	expect(!(0 in evaled)).toBeTruthy();
-	expect(!('foo' in evaled)).toBeTruthy();
-
-	// stringify — should produce "$S" encoding, no mention of "foo" or "bar"
-	const json = stringify(arr);
-	expect(!json.includes('foo'), `stringify output should not contain "foo": ${json}`).toBeTruthy();
-	expect(!json.includes('bar'), `stringify output should not contain "bar": ${json}`).toBeTruthy();
-	const parsed = parse(json);
-	expect(parsed.length).toBe(1_000_001);
-	expect(parsed[1_000_000]).toBe('x');
-	expect(!(0 in parsed)).toBeTruthy();
 });
 
 test('does not create duplicate parameter names', () => {
@@ -2492,174 +2334,9 @@ test('reconstructs a referenced typed array before it is used in a cycle', () =>
 	expect(Array.from(result.a)).toEqual([1, 2, 3]);
 });
 
-test('rejects sparse array __proto__ pollution via parse', () => {
-	// Attempt to set __proto__ on an array via the sparse array encoding
-	const payload = JSON.stringify(['$S', 1, '__proto__', { polluted: true }]);
-	expect(() => parse(payload)).toThrow('Invalid input');
-});
-
-test('rejects sparse array __proto__ pollution via unflatten', () => {
-	// Same attack via unflatten (which receives already-parsed data)
-	const payload = ['$S', 1, '__proto__', { polluted: true }];
-	expect(() => unflatten(payload)).toThrow('Invalid input');
-});
-
-test('sparse array __proto__ chain payload is rejected', () => {
-	// Reproduction from reported vulnerability: builds deep __proto__ chains
-	// via sparse array encoding, causing expensive [[SetPrototypeOf]] calls.
-	const LAYERS = 49_000;
-	const data = ['$S', 0];
-	for (let i = 0; i < LAYERS; i++) {
-		data.push('__proto__', ['$S', 0]);
-	}
-	const payload = JSON.stringify(data);
-
-	expect(() => parse(payload)).toThrow('Invalid input');
-});
-
-test('sparse array type confusion via __proto__ is blocked', () => {
-	// Reproduction from reported vulnerability: uses sparse array encoding to
-	// set __proto__ on an array, overwriting the prototype and allowing an
-	// attacker to control property values (e.g. spoofing .magnitude on a Vector).
-	const payload = '["$S",0,"x",3,"y",4,"magnitude","nope","__proto__",["$:Vector",[6,7]]]';
-
-	class Vector {
-		constructor(x, y) {
-			this.x = x;
-			this.y = y;
-		}
-		get magnitude() {
-			return (this.x ** 2 + this.y ** 2) ** 0.5;
-		}
-	}
-
-	expect(() => parse(payload, { Vector: ([x, y]) => new Vector(x, y) })).toThrow('Invalid input');
-});
-
-test('valid sparse array parses correctly', () => {
-	// Ensure the fix does not break legitimate sparse array round-tripping.
-	// ["$S", 3, 0, "a", 2, "c"] = sparse array of length 3, index 0 = "a", index 2 = "c"
-	const goodPayload = JSON.stringify(['$S', 3, 0, 'a', 2, 'c']);
-	const result = parse(goodPayload);
-	expect(result).toBeInstanceOf(Array);
-	expect(result.length).toBe(3);
-	expect(result[0]).toBe('a');
-	expect(!(1 in result)).toBeTruthy();
-	expect(result[2]).toBe('c');
-	expect(Object.getPrototypeOf(result)).toBe(Array.prototype);
-});
-
 test('errors on out-of-bounds references', () => {
 	expect(() => parse('["$G",["$:Set",["$R7"]]]')).toThrow('Invalid input');
 });
-
-// Regression test for a DoS vulnerability in sparse array parsing.
-// The sparse encoding is `["$S", length, idx, val, ...]`. Previously, `parse`
-// handled this by calling `new Array(length)`, which V8 eagerly allocates
-// a backing store for. A malicious payload containing many such arrays
-// — each claiming a huge length but carrying no actual data — could force
-// the parser to allocate arbitrarily large amounts of memory and crash
-// the host process.
-//
-// Each case below crafts a payload whose combined implied allocation is
-// ~20GB. With a correct fix (lazy allocation / deferred length), every
-// case finishes near-instantly. Without it, the test process dies.
-
-/**
- * Builds a payload shaped like:
- *   {
- *     "k0": ["$S", perArrayLen, 0, 42],    // sparse array #0: length = perArrayLen, index 0 -> 42
- *     "k1": ["$S", perArrayLen, 0, 42],    // sparse array #1
- *     ...
- *   }
- *
- * Reviving the root object revives every sparse array, which (without the
- * fix) triggers `new Array(perArrayLen)` `count` times.
- *
- * @param {number} count
- * @param {number} perArrayLen
- */
-function buildSparseDoSPayload(count, perArrayLen) {
-	let payload = '{';
-
-	for (let i = 0; i < count; i += 1) {
-		if (i > 0) payload += ',';
-		payload += `"k${i}":["$S",${perArrayLen},0,42]`;
-	}
-
-	payload += '}';
-	return payload;
-}
-
-// Matrix of (perArrayLen, count) pairs — each row allocates ~2.5e9 slots
-// (~20GB assuming 8-byte pointers) if the parser eagerly materializes
-// sparse arrays.
-const sparseDoSCases = [
-	{ perArrayLen: 10_000, count: 250_000 },
-	{ perArrayLen: 100_000, count: 25_000 },
-	{ perArrayLen: 1_000_000, count: 2_500 },
-	{ perArrayLen: 10_000_000, count: 250 },
-	{ perArrayLen: 100_000_000, count: 25 }
-];
-
-test.each(sparseDoSCases)(
-	'does not eagerly allocate sparse arrays (len=$perArrayLen, count=$count)',
-	({ perArrayLen, count }) => {
-		const payload = buildSparseDoSPayload(count, perArrayLen);
-		const result = parse(payload);
-
-		// The root is the object whose keys reference every sparse array;
-		// accessing them forces hydration of all `count` arrays.
-		expect(typeof result).toBe('object');
-		expect(result !== null).toBeTruthy();
-
-		// Spot-check the first and last sparse arrays.
-		const first = result.k0;
-		const last = result[`k${count - 1}`];
-		expect(Array.isArray(first)).toBeTruthy();
-		expect(Array.isArray(last)).toBeTruthy();
-		expect(first.length).toBe(perArrayLen);
-		expect(last.length).toBe(perArrayLen);
-		expect(first[0]).toBe(42);
-		expect(last[0]).toBe(42);
-	}
-);
-
-test.each(['inline', 'shared', 'cyclic', 'holes'])(
-	'uneval evaluates %s sparse arrays without eager allocation',
-	(kind) => {
-		// As in the parse regressions above, eager allocation would require ~20GB.
-		const length = 1_000_000;
-		const arrays = Object.values(parse(buildSparseDoSPayload(2500, length)));
-		for (const array of arrays) {
-			if (kind === 'holes') {
-				delete array[0];
-			} else {
-				array[1] = kind === 'cyclic' ? array : undefined;
-			}
-		}
-
-		const js = uneval(kind === 'shared' ? [arrays, arrays.slice()] : arrays);
-		const result = (0, eval)(js);
-		const restored = kind === 'shared' ? result[0] : result;
-		expect(restored.length).toBe(arrays.length);
-
-		for (const i of [0, arrays.length - 1]) {
-			const array = restored[i];
-			expect(array).toBeInstanceOf(Array);
-			expect(array.length).toBe(length);
-			expect(Object.getOwnPropertyNames(array)).toStrictEqual(
-				kind === 'holes' ? ['length'] : ['0', '1', 'length']
-			);
-			expect(!(length - 1 in array)).toBeTruthy();
-			if (kind !== 'holes') {
-				expect(array[0]).toBe(42);
-				expect(array[1]).toBe(kind === 'cyclic' ? array : undefined);
-			}
-			if (kind === 'shared') expect(result[0][i]).toBe(result[1][i]);
-		}
-	}
-);
 
 // --- stringifyAsync tests ---
 
