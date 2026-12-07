@@ -302,7 +302,9 @@ These get a number:
 - Every object, including arrays, sparse arrays, Dates, RegExps, URLs, URLSearchParams, Temporal values, ArrayBuffers (`$B`), Maps, Sets, boxed primitives, null-prototype objects, typed arrays and DataViews.
 - Every custom value.
 - Every string at least 32 characters long (`MIN_SHARED_STRING`, counted in UTF-16 code units, as JavaScript's `length` counts them). The first time such a string appears it is written out. After that it is a reference.
-- The payload inside a tagged array, if it is an object or array. It takes the number right after its owner. So the array inside `["$:Map", [...]]`, the array inside `["$:Set", [...]]`, the `[buffer, byteOffset, length]` array of a partial view and the object inside `["$:null", {...}]` each take one number. A custom type's payload is numbered in the same way.
+- A custom type's payload, if it is an object, an array or a long string. It is numbered like any other value, right after the custom value it belongs to. A reducer can return a value that is also used elsewhere, so the payload may be the target of a reference.
+
+A tagged array takes one number, for the value it stands for. A built-in type's payload is made fresh by the writer, so nothing else can ever point at it, and it doesn't take a number: not the array inside `["$:Map", [...]]` or `["$:Set", [...]]`, not the object inside `["$:null", {...}]`, and not the `[buffer, byteOffset, length]` array of a view of part of a buffer. What is inside that payload is numbered as usual: the objects among a Map's keys and values, the properties of a null-prototype object, a typed array's ArrayBuffer, or a long string in a box.
 
 These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts and promises (`$P`).
 
@@ -342,23 +344,32 @@ stringify({ a: s, b: s });
 // {"a":"$$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","b":"$R1"}
 ```
 
-A Map's payload takes a number. 0 is the outer array, 1 is the Map, 2 is its entries array and 3 is `shared` (`'k'` is too short to be numbered):
+A Map takes one number, and its entries array doesn't. 0 is the outer array, 1 is the Map and 2 is `shared` (`'k'` is too short to be numbered):
 
 ```js
 const shared = { a: 1 };
 const map = new Map([['k', shared]]);
 stringify([map, shared, map]);
-// [["$:Map",["k",{"a":1}]],"$R3","$R1"]
+// [["$:Map",["k",{"a":1}]],"$R2","$R1"]
 ```
 
-A null-prototype object's inner object takes a number. 1 is the `$:null` value, 2 is the `{"a":1}` inside it and 3 is `shared`:
+A Set works the same way. 1 is the Set and 2 is `shared`:
 
 ```js
-stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
-// [["$:null",{"a":1}],{"a":1},"$R3"]
+const set = new Set([shared]);
+stringify([set, shared, set]);
+// [["$:Set",[{"a":1}]],"$R2","$R1"]
 ```
 
-A custom value and its payload. 1 is the Vector, 2 is its payload `[1,2]` and 3 is `shared`:
+A null-prototype object takes one number, and the object after its tag doesn't. 1 is the `$:null` value and 2 is `shared`, which is one of its properties:
+
+```js
+const bare = Object.assign(Object.create(null), { inner: shared });
+stringify([bare, shared, bare]);
+// [["$:null",{"inner":{"a":1}}],"$R2","$R1"]
+```
+
+A custom value and its payload both take a number. 1 is the Vector, 2 is its payload `[1,2]` and 3 is `shared`:
 
 ```js
 const v = new Vector(1, 2);
@@ -366,17 +377,32 @@ stringify([v, shared, shared, v], { Vector: (x) => x instanceof Vector && [x.x, 
 // [["$:Vector",[1,2]],{"a":1},"$R3","$R1"]
 ```
 
-A partial view. 1 is the first view, 2 is its `[buffer, byteOffset, length]` array, 3 is the buffer and 4 is the second view:
+That is what lets a reducer return something that is used elsewhere too. Here the reducer returns `data` itself, so 1 is the Wrapper, 2 is `data` as its payload, and the second `data` refers to it:
+
+```js
+class Wrapper {
+	constructor(data) {
+		this.data = data;
+	}
+}
+
+const data = { a: 1 };
+stringify([new Wrapper(data), data], { Wrapper: (x) => x instanceof Wrapper && x.data });
+// [["$:Wrapper",{"a":1}],"$R2"]
+```
+
+A view of part of a buffer. 1 is the first view and 2 is the buffer. The `[buffer, byteOffset, length]` array isn't numbered. 3 is the second view, which refers to the same buffer:
 
 ```js
 const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
 stringify([new Uint8Array(buffer, 1, 2), new Uint8Array(buffer, 1, 2)]);
-// [["$:Uint8Array",["$BAQIDBA==",1,2]],["$:Uint8Array",["$R3",1,2]]]
+// [["$:Uint8Array",["$BAQIDBA==",1,2]],["$:Uint8Array",["$R2",1,2]]]
 ```
 
 A box comes before the primitive inside it. 1 is the box and 2 is the long string:
 
 ```js
+const long = 'x'.repeat(32);
 stringify([Object(long), long]);
 // [["$:Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]
 ```
@@ -594,18 +620,18 @@ The same output spread out, with the number of each numbered value:
     },
     "joined": "$D1700000000000",        #2  the Date, as milliseconds
     "roles": ["$:Map",                  #3  the Map
-      [                                 #4  the Map's payload: [key, value]
+      [                                 the Map's payload: [key, value], not numbered
         "$R1",                          the key is ada (#1)
         "admin"
       ]
     ],
-    "home": ["$:Point",                 #5  the custom value
-      [3, 4]                            #6  its payload, what the reducer returned
+    "home": ["$:Point",                 #4  the custom value
+      [3, 4]                            #5  its payload, what the reducer returned
     ],
     "stats": "$P1"                      promise 1 goes here (promises are not numbered)
   },
   1,                                    what promise 1 resolved to:
-  {                                     #7  a new root. numbers carry on from the main root
+  {                                     #6  a new root. numbers carry on from the main root
     "lead": "$R1",                      ada (#1), in the main root
     "score": "$n10"                     the BigInt 10n
   }

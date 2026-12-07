@@ -42,11 +42,11 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 // and every string of MIN_SHARED_STRING characters or more. `$R` refers to
 // one of those numbers.
 //
-// Every tagged array is its tag and exactly one payload. The
-// tagged array takes one number, for the value it stands for, and the payload
-// is numbered like any other value. So the array inside ["$:Map", [...]], the
-// buffer of a typed array and the object inside ["$:null", {...}] each take
-// the number after their owner's.
+// Every tagged array is its tag and exactly one payload, and takes one number,
+// for the value it stands for. A custom type's payload is numbered like any
+// other value, since a reducer can return a value that is used elsewhere too.
+// A built-in type's payload is made fresh by the writer, so it isn't numbered,
+// though what is inside it is: the buffer of a typed array, say.
 //
 // A value with promises in it is written by `stringifyAsync` as
 //   ["$A", root, 2, result, 1, result, ...]
@@ -644,10 +644,7 @@ function writer(value, reducers, options, async) {
 					break;
 
 				case 'Set': {
-					// like a custom type, a Set is its tag and one payload: here an
-					// array of its values, which takes a number of its own
-					if (references) count += 1;
-
+					// a Set is its tag and one payload: an array of its values
 					const values = [];
 					for (const value of ops.valuesOf(thing)) values.push(w(value));
 
@@ -656,9 +653,7 @@ function writer(value, reducers, options, async) {
 				}
 
 				case 'Map': {
-					// the payload is [key, value, key, value, ...], numbered as for a Set
-					if (references) count += 1;
-
+					// the payload is [key, value, key, value, ...]
 					const entries = [];
 
 					for (const [key, value] of ops.entriesOf(thing)) {
@@ -686,9 +681,7 @@ function writer(value, reducers, options, async) {
 							out = ['$:' + tag, w(info.buffer)];
 						} else {
 							// a view of part of its buffer has [buffer, byteOffset, length] as
-							// its payload, and that array takes a number of its own
-							if (references) count += 1;
-
+							// its payload
 							const length = tag === 'DataView' ? info.byteLength : info.length;
 							out = ['$:' + tag, [w(info.buffer), info.byteOffset, length]];
 						}
@@ -706,11 +699,6 @@ function writer(value, reducers, options, async) {
 					const shape = ops.shapeOf(thing);
 
 					if (shape.kind === 'not-plain') error(`Cannot stringify arbitrary non-POJOs`, thing);
-
-					// what follows the tag in a tagged array is numbered like any
-					// other value, so the object in ["$:null", {...}] takes a number
-					// too
-					if (references && shape.kind === 'null-proto') count += 1;
 
 					out = object(thing, shape.keys);
 

@@ -241,11 +241,39 @@ describe('built-in types', () => {
 		});
 	});
 
-	test('the object inside a null-prototype object takes a number', () => {
+	// a built-in type's payload is made fresh by the writer, so only the value
+	// takes a number, along with what is inside the payload, such as a buffer.
+	// a custom type's payload is numbered, since a reducer can return a value
+	// that is used elsewhere too
+	test.each([
+		{ name: 'Set', value: new Set([1]), json: '[["$:Set",[1]],{"id":1},"$R2"]' },
+		{ name: 'Map', value: new Map([[1, 2]]), json: '[["$:Map",[1,2]],{"id":1},"$R2"]' },
+		{
+			name: 'part of a buffer',
+			value: new Uint8Array(new ArrayBuffer(4), 1, 2),
+			json: '[["$:Uint8Array",["$BAAAAAA==",1,2]],{"id":1},"$R3"]'
+		}
+	])('a $name payload takes no number of its own', ({ value, json }) => {
+		const shared = { id: 1 };
+		expect(stringify([value, shared, shared])).toBe(json);
+		const result = parse(json);
+		expect(result[2]).toBe(result[1]);
+	});
+
+	test('a custom payload takes a number of its own', () => {
+		class Point {}
+		const shared = { id: 1 };
+		const json = stringify([new Point(), shared, shared], {
+			Point: (v) => v instanceof Point && [1]
+		});
+		expect(json).toBe('[["$:Point",[1]],{"id":1},"$R3"]');
+	});
+
+	test('the object inside a null-prototype object takes no number of its own', () => {
 		const shared = { id: 1 };
 		const json = stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
 
-		expect(json).toBe('[["$:null",{"a":1}],{"id":1},"$R3"]');
+		expect(json).toBe('[["$:null",{"a":1}],{"id":1},"$R2"]');
 	});
 });
 

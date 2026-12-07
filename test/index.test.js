@@ -880,7 +880,7 @@ const fixtures = {
 				]);
 			})(),
 			js: '(function(){let a={},b={},c={};a.id=3;b.id=2;c.id=1;return new Map([[c,new Map([[b,1],[a,1]])],[b,new Map([[c,1],[a,1]])],[a,new Map([[c,1],[b,1]])]])}())',
-			json: '["$:Map",[{"id":1},["$:Map",[{"id":2},1,{"id":3},1]],"$R5",["$:Map",["$R2",1,"$R6",1]],"$R6",["$:Map",["$R2",1,"$R5",1]]]]',
+			json: '["$:Map",[{"id":1},["$:Map",[{"id":2},1,{"id":3},1]],"$R3",["$:Map",["$R1",1,"$R4",1]],"$R4",["$:Map",["$R1",1,"$R3",1]]]]',
 			validate: (map) => {
 				const [node1, node2, node3] = map.keys();
 				const from1 = [...map.get(node1).keys()];
@@ -2006,7 +2006,7 @@ const invalid = [
 	},
 	{
 		name: 'part of a buffer that is the view itself',
-		json: '["$:Uint8Array",["$R1",0,1]]',
+		json: '["$:Uint8Array",["$R0",0,1]]',
 		message: 'Invalid circular reference'
 	},
 	{

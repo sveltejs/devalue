@@ -417,9 +417,7 @@ function revive(payload, revivers, options, copy) {
 				const entries = v[1];
 				if (v.length !== 2 || !Array.isArray(entries) || entries.length % 2 !== 0) invalid();
 
-				// the entries array takes a number of its own, as any payload does.
-				// there is no separate array here, so both numbers stand for the Map
-				const map = register(register(ops.createMap()));
+				const map = register(ops.createMap());
 
 				for (let i = 0; i < entries.length; i += 2) {
 					ops.addEntry(map, build(entries[i]), build(entries[i + 1]));
@@ -432,9 +430,7 @@ function revive(payload, revivers, options, copy) {
 				const members = v[1];
 				if (v.length !== 2 || !Array.isArray(members)) invalid();
 
-				// numbered as for a Map: one number for the Set, and one for the array
-				// of members
-				const set = register(register(ops.createSet()));
+				const set = register(ops.createSet());
 
 				for (let i = 0; i < members.length; i += 1) ops.addValue(set, build(members[i]));
 
@@ -459,9 +455,7 @@ function revive(payload, revivers, options, copy) {
 					invalid();
 				}
 
-				// numbered as for a Map: one number for the value, and one for the
-				// object after the tag. both stand for the new object
-				return properties(register(register(ops.createNullPrototypeObject())), raw);
+				return properties(register(ops.createNullPrototypeObject()), raw);
 			}
 		}
 
@@ -474,10 +468,9 @@ function revive(payload, revivers, options, copy) {
 			// else could make the constructor allocate a buffer of its own
 			if (v.length !== 2 || (part && raw.length !== 3)) invalid();
 
-			// the view takes a number, and so does [buffer, byteOffset, length] when
-			// there is one. both stand for the view. the buffer is numbered after them, when it is built
+			// the view takes a number, and the buffer is numbered after it, when it
+			// is built
 			const n = values === null ? -1 : values.push(PENDING) - 1;
-			if (part && values !== null) values.push(PENDING);
 
 			const view = ops.fromViewInfo(
 				/** @type {ViewTag} */ (name),
@@ -486,10 +479,7 @@ function revive(payload, revivers, options, copy) {
 				part ? raw[2] : undefined
 			);
 
-			if (values !== null) {
-				values[n] = view;
-				if (part) values[n + 1] = view;
-			}
+			if (values !== null) values[n] = view;
 
 			return view;
 		}
