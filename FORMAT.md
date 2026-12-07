@@ -534,7 +534,7 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 ### Bad references
 
 - A reference forward, or to a number that does not exist: `["$R1",{}]`, `[{},"$R4294967296"]`. A reference from the main root to a value in a result is a forward one, since results come later: `["$A",{"a":"$R3","p":"$P1"},1,[{}]]`.
-- A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R0:1"`, `"$R"`.
+- A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R"`.
 - A custom value that refers to itself before its payload exists: `["$:Custom","$R0"]` throws `Invalid circular reference`.
 - A boxed primitive or typed array that refers to itself from inside its payload, such as `["$:Object","$R0"]` or `["$:Uint8Array","$R0"]`, throws `Invalid circular reference` too.
 

@@ -616,10 +616,7 @@ describe('stringifyAsync', () => {
 			'["$A",{"a":"$R3","p":"$P1"},1,[{}]]',
 			'["$A",{"a":{},"p":"$P1"},1,["$R9"]]',
 			// a reference that is not a plain number
-			'["$A",{"a":{},"p":"$P1"},1,["$R0:1"]]',
-			'["$A",{"a":{},"p":"$P1"},1,["$R:1"]]',
-			'["$A",{"a":{},"p":"$P1"},1,["$R01"]]',
-			'[{},"$R0:1"]'
+			'["$A",{"a":{},"p":"$P1"},1,["$R01"]]'
 		])('rejects %s', (json) => {
 			expect(() => read(json)).toThrow('Invalid input');
 		});

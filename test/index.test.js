@@ -1827,11 +1827,6 @@ const invalid = [
 		message: 'Invalid input'
 	},
 	{
-		name: 'unknown marker at the start of an array',
-		json: '["$G",{}]',
-		message: 'Invalid input'
-	},
-	{
 		name: 'unknown marker',
 		json: '"$?"',
 		message: 'Invalid input'

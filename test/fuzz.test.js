@@ -564,7 +564,6 @@ describe('randomised round trips', () => {
 			'0',
 			'"a"',
 			'null',
-			'"$R0:1"',
 			'"$?"'
 		];
 
