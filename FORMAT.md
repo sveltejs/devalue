@@ -2,7 +2,7 @@
 
 This document describes the text that `stringify` and `stringifyAsync` write and that `parse` and `unflatten` read. It is written for someone who wants to build their own reader or writer, in JavaScript or in another language.
 
-`unflatten` reads the same format from a value that has already been through `JSON.parse`, which is useful when devalue's output is one part of a larger JSON document. Everything here applies to both.
+`unflatten` reads the same format from a value that has already been through `JSON.parse`, which is useful when devalue's output is one part of a larger JSON document. `flatten` and `flattenAsync` give that value on the writing side: `JSON.stringify` of their result is the text `stringify` writes, apart from the escaping described in [Characters escaped for HTML](#characters-escaped-for-html). Everything here applies to all of them.
 
 Every example below was produced by running this repository's `stringify` or `stringifyAsync`, and read back with its `parse`.
 
