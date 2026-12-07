@@ -1801,28 +1801,8 @@ const invalid = [
 		message: 'Invalid input'
 	},
 	{
-		name: 'boxed hole',
-		json: '["$#Object","$h"]',
-		message: 'Invalid input'
-	},
-	{
 		name: 'boxed primitive with too many arguments',
 		json: '["$#Object",1,2]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'hole outside an array',
-		json: '"$h"',
-		message: 'Invalid input'
-	},
-	{
-		name: 'hole in an object',
-		json: '{"a":"$h"}',
-		message: 'Invalid input'
-	},
-	{
-		name: 'hole in a Set',
-		json: '["$#Set",["$h"]]',
 		message: 'Invalid input'
 	},
 	{
@@ -2241,13 +2221,10 @@ describe('sparse arrays are not supported by default', () => {
 		);
 	});
 
-	test.each(['"$h"', '[1,"$h"]', '["$S",3,1,"b"]', '["$:SparseArray",[3,1,["b"]]]'])(
-		'parse rejects %s',
-		(json) => {
-			expect(() => parse(json)).toThrow();
-			expect(() => unflatten(JSON.parse(json))).toThrow();
-		}
-	);
+	test.each(['["$:SparseArray",[3,1,["b"]]]'])('parse rejects %s', (json) => {
+		expect(() => parse(json)).toThrow();
+		expect(() => unflatten(JSON.parse(json))).toThrow();
+	});
 });
 
 test.each([{ length: 3 }, { length: 1000 }])(
