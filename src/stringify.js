@@ -23,7 +23,6 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //   "$U..." "$Q..."    URL, URLSearchParams
 //   "$T<0-7>..."       Temporal, see TEMPORAL_TYPES
 //   "$R12"             the value numbered 12
-//   "$R3:12"           the value numbered 12 in what promise 3 resolved to
 //   "$P3"              promise 3
 //   ["$:Name", payload]         a custom type, or one of these built-in ones:
 //   ["$:Map", [key, value, ...]]  ["$:Set", [value, ...]]
@@ -32,11 +31,10 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //   ["$:Uint8Array", buffer]    or [buffer, byteOffset, length] for part of one
 //   ["$S", length, index, value, ...]  a sparse array
 //
-// A root whose values are referred to with `$R` is wrapped as
-// ["$G", value]. In such a root the reader numbers values as it meets
-// them, starting with `value` at 0: every object (arrays, dates and so on
-// included), every custom value and every string of MIN_SHARED_STRING
-// characters or more. `$R` refers to one of those numbers.
+// The reader numbers values as it meets them, starting with the value itself
+// at 0: every object (arrays, dates and so on included), every custom value
+// and every string of MIN_SHARED_STRING characters or more. `$R` refers to
+// one of those numbers.
 //
 // Every tagged array is its tag and exactly one payload, so a reviver named
 // after a built-in type is given that payload, as for a custom type. The
@@ -47,13 +45,12 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //
 // A value with promises in it is written by `stringifyAsync` as
 //   ["$A", root, 2, result, 1, result, ...]
-// The root and each result are roots of their own, as above: the main root
-// with "$P1", "$P2" and so on where the promises were, then for each result
-// the number of a promise followed by what it resolved to. Promises are
-// numbered from 1 as they are found, and results come in the order the
-// promises settled. Every root numbers its own values from 0. "$R3:12"
-// reaches into the result of promise 3, or into the main root as "$R0:12",
-// and only ever into a root that comes earlier.
+// The root and each result are roots of their own: the main root with "$P1",
+// "$P2" and so on where the promises were, then for each result the number
+// of a promise followed by what it resolved to. Promises are numbered from 1
+// as they are found, and results come in the order the promises settled.
+// Values are numbered across the whole output, in the order they are written,
+// so a result can refer to a value in the main root or in an earlier result.
 //
 // Without promises, the output is just the main root.
 
@@ -122,19 +119,14 @@ function writer(value, reducers, options, async) {
 	/** @type {any[]} */
 	const stack = [];
 
-	// how many numbered values have been written, in every root so far
+	// how many numbered values have been written, in every root so far. the
+	// reader counts the same way, so this is also the number `$R` refers to
 	let count = 0;
 
-	// the root being written: `count` when it began, and whether any of
-	// its values is referred to
-	let start = 0;
-	let is_wrapped = false;
-
 	// one entry for each root that has been written, in the order they were:
-	// the main root, then what each promise resolved to. for each, its text, the
-	// number of its promise (0 for the main root), `count` when it began, and
-	// whether any of its values is referred to
-	/** @type {Array<{ text: string, id: number, start: number, wrapped: boolean }>} */
+	// the main root, then what each promise resolved to. for each, its text and
+	// the number of its promise (0 for the main root)
+	/** @type {Array<{ text: string, id: number }>} */
 	const roots = [];
 
 	// the promises found so far, and how many have yet to settle
@@ -260,34 +252,6 @@ function writer(value, reducers, options, async) {
 		return keys;
 	}
 
-	/** @param {number} n */
-	function ref(n) {
-		if (n >= start) {
-			is_wrapped = true;
-			return '$R' + (n - start);
-		}
-
-		// `n` counts values across every root written so far, but a reference
-		// counts from the start of its own root. a value in this root is "$R" and
-		// its place in it, as above. a value in an earlier root also names that
-		// root by its promise's number, as "$R3:12". roots are written one after
-		// another, so their starts only go up, and the one holding `n` is the last
-		// that starts at or before it. that root is then wrapped in $G, since the
-		// reader only numbers the values of a wrapped root
-		let low = 0;
-		let high = roots.length - 1;
-
-		while (low < high) {
-			const middle = (low + high + 1) >> 1;
-			if (roots[middle].start <= n) low = middle;
-			else high = middle - 1;
-		}
-
-		const root = roots[low];
-		root.wrapped = true;
-		return '$R' + root.id + ':' + (n - root.start);
-	}
-
 	/**
 	 * Writes a promise as its number. What it resolves to is written when it
 	 * settles, as a root of its own
@@ -349,8 +313,6 @@ function writer(value, reducers, options, async) {
 	 * @param {any[] | null} ancestors
 	 */
 	function write(thing, id, ancestors) {
-		start = count;
-		is_wrapped = false;
 		current = id;
 		root_values[id] = thing;
 
@@ -367,7 +329,7 @@ function writer(value, reducers, options, async) {
 			throw fail(e);
 		}
 
-		roots.push({ text: splice(text), id, start, wrapped: is_wrapped });
+		roots.push({ text: splice(text), id });
 	}
 
 	/** Resolves when every promise found has settled and been written */
@@ -379,7 +341,7 @@ function writer(value, reducers, options, async) {
 	function string(s) {
 		if (references && s.length >= MIN_SHARED_STRING) {
 			const n = seen_strings.get(s);
-			if (n !== undefined) return ref(n);
+			if (n !== undefined) return '$R' + n;
 			seen_strings.set(s, count++);
 		}
 
@@ -586,7 +548,7 @@ function writer(value, reducers, options, async) {
 
 			if (references) {
 				const n = seen.get(id);
-				if (n !== undefined) return ref(n);
+				if (n !== undefined) return '$R' + n;
 			} else {
 				for (let i = stack.length - 1; i >= 0; i -= 1) {
 					if (stack[i] === id) error(CIRCULAR, thing);
@@ -753,14 +715,11 @@ function writer(value, reducers, options, async) {
 	}
 
 	function finish() {
-		/** @param {{ text: string, wrapped: boolean }} root */
-		const wrap = (root) => (root.wrapped ? '["$G",' + root.text + ']' : root.text);
-
-		let out = wrap(roots[0]);
+		let out = roots[0].text;
 
 		if (roots.length > 1) {
 			out = '["$A",' + out;
-			for (let i = 1; i < roots.length; i += 1) out += ',' + roots[i].id + ',' + wrap(roots[i]);
+			for (let i = 1; i < roots.length; i += 1) out += ',' + roots[i].id + ',' + roots[i].text;
 			out += ']';
 		}
 

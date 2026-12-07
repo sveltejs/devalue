@@ -217,8 +217,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 	'$fn.name view backing buffers',
 	({ fn }) => {
 		function revive(value, revivers, options) {
-			const payload = JSON.stringify(value).includes('"$R') ? ['$G', value] : value;
-			return fn(fn === parse ? JSON.stringify(payload) : payload, revivers, options);
+			return fn(fn === parse ? JSON.stringify(value) : value, revivers, options);
 		}
 
 		// a custom `ArrayBuffer` reviver takes over the built-in type, so it

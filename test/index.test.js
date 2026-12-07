@@ -538,7 +538,7 @@ const fixtures = {
 				name: 'Map (cyclical)',
 				value: map,
 				js: '(function(){let a=new Map;a.set("self",a);return a}())',
-				json: '["$G",["$:Map",["self","$R0"]]]',
+				json: '["$:Map",["self","$R0"]]',
 				validate: (value) => {
 					expect(value.get('self')).toBe(value);
 				}
@@ -552,7 +552,7 @@ const fixtures = {
 				name: 'Set (cyclical)',
 				value: set,
 				js: '(function(){let a=new Set;a.add(a).add(42);return a}())',
-				json: '["$G",["$:Set",["$R0",42]]]',
+				json: '["$:Set",["$R0",42]]',
 				validate: (value) => {
 					expect(value.size).toBe(2);
 					expect(value.has(42)).toBeTruthy();
@@ -567,7 +567,7 @@ const fixtures = {
 				name: 'Array (cyclical)',
 				value: arr,
 				js: '(function(){let a=Array(1);a[0]=a;return a}())',
-				json: '["$G",["$R0"]]',
+				json: '["$R0"]',
 				validate: (value) => {
 					expect(value.length).toBe(1);
 					expect(value[0]).toBe(value);
@@ -581,7 +581,7 @@ const fixtures = {
 				name: 'Object (cyclical)',
 				value: obj,
 				js: '(function(){let a={};a.self=a;return a}())',
-				json: '["$G",{"self":"$R0"}]',
+				json: '{"self":"$R0"}',
 				validate: (value) => {
 					expect(value.self).toBe(value);
 				}
@@ -594,7 +594,7 @@ const fixtures = {
 				name: 'Object with null prototype (cyclical)',
 				value: obj,
 				js: '(function(){let a=Object.create(null);a.self=a;return a}())',
-				json: '["$G",["$:null",{"self":"$R0"}]]',
+				json: '["$:null",{"self":"$R0"}]',
 				validate: (value) => {
 					expect(Object.getPrototypeOf(value)).toBe(null);
 					expect(value.self).toBe(value);
@@ -608,7 +608,7 @@ const fixtures = {
 				name: 'Object with null prototype class',
 				value: obj,
 				js: '(function(){let a={};a.foo="bar";a.self=a;return a}())',
-				json: '["$G",{"foo":"bar","self":"$R0"}]',
+				json: '{"foo":"bar","self":"$R0"}',
 				validate: (value) => {
 					expect(value.foo).toBe('bar');
 					expect(value.self).toBe(value);
@@ -623,7 +623,7 @@ const fixtures = {
 				name: 'Object (cyclical)',
 				value: [first, second],
 				js: '(function(){let a={},b={};a.first=b;b.second=a;return [b,a]}())',
-				json: '["$G",[{"second":{"first":"$R1"}},"$R2"]]',
+				json: '[{"second":{"first":"$R1"}},"$R2"]',
 				validate: (value) => {
 					expect(value[0].second).toBe(value[1]);
 					expect(value[1].first).toBe(value[0]);
@@ -658,7 +658,7 @@ const fixtures = {
 			name: 'Number (repetition)',
 			value: ((number) => [number, number])(Object(42)),
 			js: '(function(){let a=Object(42);return [a,a]}())',
-			json: '["$G",[["$:Object",42],"$R1"]]',
+			json: '[["$:Object",42],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -666,7 +666,7 @@ const fixtures = {
 			name: 'BigInt (repetition)',
 			value: ((bigint) => [bigint, bigint])(Object(1n)),
 			js: '(function(){let a=Object(1n);return [a,a]}())',
-			json: '["$G",[["$:Object","$n1"],"$R1"]]',
+			json: '[["$:Object","$n1"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -674,7 +674,7 @@ const fixtures = {
 			name: 'Number: NaN (repetition)',
 			value: ((nan) => [nan, nan])(Object(NaN)),
 			js: '(function(){let a=Object(NaN);return [a,a]}())',
-			json: '["$G",[["$:Object","$N"],"$R1"]]',
+			json: '[["$:Object","$N"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -682,7 +682,7 @@ const fixtures = {
 			name: 'Object (repetition)',
 			value: ((object) => [object, object])({}),
 			js: '(function(){let a={};return [a,a]}())',
-			json: '["$G",[{},"$R1"]]',
+			json: '[{},"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -690,7 +690,7 @@ const fixtures = {
 			name: 'empty Map (repetition)',
 			value: ((map) => [map, map])(new Map()),
 			js: '(function(){let a=new Map;return [a,a]}())',
-			json: '["$G",[["$:Map",[]],"$R1"]]',
+			json: '[["$:Map",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -701,7 +701,7 @@ const fixtures = {
 			name: 'empty Set (repetition)',
 			value: ((set) => [set, set])(new Set()),
 			js: '(function(){let a=new Set;return [a,a]}())',
-			json: '["$G",[["$:Set",[]],"$R1"]]',
+			json: '[["$:Set",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -712,7 +712,7 @@ const fixtures = {
 			name: 'RegExp (repetition)',
 			value: ((regexp) => [regexp, regexp])(/regexp/),
 			js: '(function(){let a=new RegExp("regexp");return [a,a]}())',
-			json: '["$G",["$X/regexp","$R1"]]',
+			json: '["$X/regexp","$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -720,7 +720,7 @@ const fixtures = {
 			name: 'Date (repetition)',
 			value: ((date) => [date, date])(new Date(1e12)),
 			js: '(function(){let a=new Date(1000000000000);return [a,a]}())',
-			json: '["$G",["$D1000000000000","$R1"]]',
+			json: '["$D1000000000000","$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -737,7 +737,7 @@ const fixtures = {
 				return [uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer;return [new Uint8Array(a),new Uint16Array(a)]}())',
-			json: '["$G",[["$:Uint8Array","$BAAECAwQFBgcICQ=="],["$:Uint16Array","$R2"]]]',
+			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],["$:Uint16Array","$R2"]]',
 			validate: ([uint8, uint16]) => expect(uint8.buffer).toBe(uint16.buffer)
 		},
 
@@ -748,7 +748,7 @@ const fixtures = {
 				return [uint8, uint8];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]);return [a,a]}())',
-			json: '["$G",[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1"]]',
+			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...a]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -763,7 +763,7 @@ const fixtures = {
 				return [uint8, uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new Uint8Array(a);return [b,b,new Uint16Array(a)]}())',
-			json: '["$G",[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1",["$:Uint16Array","$R2"]]]',
+			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1",["$:Uint16Array","$R2"]]',
 			validate: ([uint8_a, uint8_b, uint16]) => {
 				expect(uint8_a).toBe(uint8_b);
 				expect(uint8_a.buffer).toBe(uint16.buffer);
@@ -779,7 +779,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer);return [a,a]}())',
-			json: '["$G",[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1"]]',
+			json: '[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...new Uint8Array(a.buffer)]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -794,7 +794,7 @@ const fixtures = {
 				return [dv, dv, uint8.buffer];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new DataView(a);return [b,b,a]}())',
-			json: '["$G",[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1","$R2"]]',
+			json: '[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1","$R2"]',
 			validate: ([view_a, view_b, buffer]) => {
 				expect(view_a).toBe(view_b);
 				expect(view_a.buffer).toBe(buffer);
@@ -810,7 +810,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,2,4);return [a,a]}())',
-			json: '["$G",[["$:DataView",["$BAAECAwQFBgcICQ==",2,4]],"$R1"]]',
+			json: '[["$:DataView",["$BAAECAwQFBgcICQ==",2,4]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.byteOffset).toBe(2);
@@ -823,7 +823,7 @@ const fixtures = {
 			name: 'BigInt64Array (repetition)',
 			value: ((array) => [array, array])(new BigInt64Array([1n, 2n, 3n])),
 			js: '(function(){let a=new BigInt64Array([1n,2n,3n]);return [a,a]}())',
-			json: '["$G",[["$:BigInt64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"],"$R1"]]',
+			json: '[["$:BigInt64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -831,7 +831,7 @@ const fixtures = {
 			name: 'Temporal.Instant (repetition)',
 			value: ((instant) => [instant, instant])(Temporal.Instant.from('1999-09-29T05:30:00Z')),
 			js: '(function(){let a=Temporal.Instant.from("1999-09-29T05:30:00Z");return [a,a]}())',
-			json: '["$G",["$T11999-09-29T05:30:00Z","$R1"]]',
+			json: '["$T11999-09-29T05:30:00Z","$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a instanceof Temporal.Instant).toBeTruthy();
@@ -845,7 +845,7 @@ const fixtures = {
 				return [shared, new Map([[shared, 'v']])];
 			})(),
 			js: '(function(){let a={};a.id=1;return [a,new Map([[a,"v"]])]}())',
-			json: '["$G",[{"id":1},["$:Map",["$R1","v"]]]]',
+			json: '[{"id":1},["$:Map",["$R1","v"]]]',
 			validate: ([obj, map]) => expect([...map.keys()][0]).toBe(obj)
 		},
 
@@ -880,7 +880,7 @@ const fixtures = {
 				]);
 			})(),
 			js: '(function(){let a={},b={},c={};a.id=3;b.id=2;c.id=1;return new Map([[c,new Map([[b,1],[a,1]])],[b,new Map([[c,1],[a,1]])],[a,new Map([[c,1],[b,1]])]])}())',
-			json: '["$G",["$:Map",[{"id":1},["$:Map",[{"id":2},1,{"id":3},1]],"$R5",["$:Map",["$R2",1,"$R6",1]],"$R6",["$:Map",["$R2",1,"$R5",1]]]]]',
+			json: '["$:Map",[{"id":1},["$:Map",[{"id":2},1,{"id":3},1]],"$R5",["$:Map",["$R2",1,"$R6",1]],"$R6",["$:Map",["$R2",1,"$R5",1]]]]',
 			validate: (map) => {
 				const [node1, node2, node3] = map.keys();
 				const from1 = [...map.get(node1).keys()];
@@ -925,7 +925,7 @@ const fixtures = {
 				return [regex, regex];
 			})(),
 			js: `(function(){let a=new RegExp("[\\u003C/script>\\u003Cscript>alert('xss')//]");return [a,a]}())`,
-			json: '["$G",["$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]","$R1"]]',
+			json: '["$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]","$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.source).toBe("[</script><script>alert('xss')//]");
@@ -974,7 +974,7 @@ const fixtures = {
 			name: 'Custom type',
 			value: [instance, instance],
 			js: '(function(){let a=new Foo({bar:new Bar({answer:42})});return [a,a]}())',
-			json: '["$G",[["$:Foo",{"bar":["$:Bar",{"answer":42}]}],"$R1"]]',
+			json: '[["$:Foo",{"bar":["$:Bar",{"answer":42}]}],"$R1"]',
 			replacer: (value, js) => {
 				if (value instanceof Foo) {
 					return js`new Foo(${value.value})`;
@@ -1762,12 +1762,12 @@ const invalid = [
 	},
 	{
 		name: 'typed array with out-of-bounds buffer reference',
-		json: '["$G",["$:Uint8Array","$R9",0,1]]',
+		json: '["$:Uint8Array","$R9",0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with negative buffer reference',
-		json: '["$G",["$:Uint8Array","$R-1",0,1]]',
+		json: '["$:Uint8Array","$R-1",0,1]',
 		message: 'Invalid input'
 	},
 	{
@@ -1777,7 +1777,7 @@ const invalid = [
 	},
 	{
 		name: 'typed array with a reference to a non-buffer',
-		json: '["$G",[{},["$:Uint8Array","$R1",0,1]]]',
+		json: '[{},["$:Uint8Array","$R1",0,1]]',
 		message: 'Invalid input'
 	},
 	{
@@ -1793,12 +1793,12 @@ const invalid = [
 	},
 	{
 		name: 'DataView with out-of-bounds buffer reference',
-		json: '["$G",["$:DataView",["$R4",0,1]]]',
+		json: '["$:DataView",["$R4",0,1]]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'boxed primitive with out-of-bounds reference',
-		json: '["$G",["$:Object","$R9"]]',
+		json: '["$:Object","$R9"]',
 		message: 'Invalid input'
 	},
 	{
@@ -1827,23 +1827,8 @@ const invalid = [
 		message: 'Invalid input'
 	},
 	{
-		name: 'graph marker without a value',
-		json: '["$G"]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'graph marker with two values',
-		json: '["$G",1,2]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'graph marker below the root',
-		json: '[["$G",{}]]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'graph marker inside a graph',
-		json: '["$G",["$G",{}]]',
+		name: 'unknown marker at the start of an array',
+		json: '["$G",{}]',
 		message: 'Invalid input'
 	},
 	{
@@ -1857,18 +1842,13 @@ const invalid = [
 		message: 'Invalid input'
 	},
 	{
-		name: 'reference in a payload that is not wrapped',
-		json: '[{},"$R1"]',
-		message: 'Invalid input'
-	},
-	{
 		name: 'forward reference',
-		json: '["$G",["$R1",{}]]',
+		json: '["$R1",{}]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'fractional reference',
-		json: '["$G",[{},"$R1.5"]]',
+		json: '[{},"$R1.5"]',
 		message: 'Invalid input'
 	},
 	{
@@ -1989,7 +1969,7 @@ const invalid = [
 	},
 	{
 		name: 'TypedArray self-reference',
-		json: '["$G",["$:Uint8Array","$R0"]]',
+		json: '["$:Uint8Array","$R0"]',
 		message: 'Invalid circular reference'
 	},
 	{
@@ -2014,24 +1994,24 @@ const invalid = [
 	},
 	{
 		name: 'custom reviver self-reference',
-		json: '["$G",["$:Custom","$R0"]]',
+		json: '["$:Custom","$R0"]',
 		revivers: { Custom: (v) => v },
 		message: 'Invalid circular reference'
 	},
 	{
 		name: 'mutual custom reviver reference',
-		json: '["$G",["$:Custom",["$:Custom","$R0"]]]',
+		json: '["$:Custom",["$:Custom","$R0"]]',
 		revivers: { Custom: (v) => v },
 		message: 'Invalid circular reference'
 	},
 	{
 		name: 'boxed primitive that contains itself',
-		json: '["$G",["$:Object","$R0"]]',
+		json: '["$:Object","$R0"]',
 		message: 'Invalid circular reference'
 	},
 	{
 		name: 'part of a buffer that is the view itself',
-		json: '["$G",["$:Uint8Array",["$R1",0,1]]]',
+		json: '["$:Uint8Array",["$R1",0,1]]',
 		message: 'Invalid circular reference'
 	},
 	{
@@ -2069,7 +2049,7 @@ describe.each([{ tag: 'Object' }, { tag: 'Uint8Array' }, { tag: 'DataView' }])(
 			);
 
 			test('unflatten rejects a reference to a value of the wrong type', () => {
-				const input = ['$G', [{}, ['$:' + tag, '$R1']]];
+				const input = [{}, ['$:' + tag, '$R1']];
 				assert.throws(() => unflatten(input), TypeError);
 			});
 		}
@@ -2141,12 +2121,11 @@ test.each([
 	expect(result.posts[0].author).toBe(result.author);
 
 	// nothing is shared with the input, even where nothing had to be revived
-	const root = input[1];
-	expect(result).not.toBe(root);
-	expect(result.plain).not.toBe(root.plain);
-	expect(result.plain.nested).not.toBe(root.plain.nested);
-	expect(result.plain.nested[1]).not.toBe(root.plain.nested[1]);
-	expect(result.author).not.toBe(root.author);
+	expect(result).not.toBe(input);
+	expect(result.plain).not.toBe(input.plain);
+	expect(result.plain.nested).not.toBe(input.plain.nested);
+	expect(result.plain.nested[1]).not.toBe(input.plain.nested[1]);
+	expect(result.author).not.toBe(input.author);
 });
 
 test('unflatten can be given the same input twice', () => {
@@ -2550,7 +2529,7 @@ test('valid sparse array parses correctly', () => {
 });
 
 test('errors on out-of-bounds references', () => {
-	expect(() => parse('["$G",["$:Set",["$R7"]]]')).toThrow('Invalid input');
+	expect(() => parse('["$:Set",["$R7"]]')).toThrow('Invalid input');
 });
 
 // Regression test for a DoS vulnerability in sparse array parsing.
@@ -2865,7 +2844,7 @@ describe('circular references through custom types', () => {
 
 	// the custom value is 0 and its payload is 1. the payload refers back to the
 	// value before its own last two elements have been revived
-	const json = '["$G",["$:Box",["first","$D0","$R0","$u",{"a":"$N"}]]]';
+	const json = '["$:Box",["first","$D0","$R0","$u",{"a":"$N"}]]';
 
 	test.each(readers)(
 		'$name: a reviver whose payload refers to its value is an error',

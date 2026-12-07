@@ -13,7 +13,7 @@ Every example below was produced by running this repository's `stringify` or `st
 - **Tagged array**: a two-element array `["$:Name", payload]` that stands for a value of type `Name`, such as a `Map` or one of your own classes.
 - **Payload**: the second element of a tagged array. It holds what the value is made of. For a custom type, this is what your reducer returned.
 - **Root**: a top-level value being written. Usually there is only one, the value you passed in. With promises, what each promise resolved to is a root of its own.
-- **Numbered value**: a value that the reader gives a number to, so that it can be pointed at later. Numbers count from 0 within each root.
+- **Numbered value**: a value that the reader gives a number to, so that it can be pointed at later. Numbers count from 0, through the whole output.
 - **Reference**: a string like `"$R3"` that means "the same value as numbered value 3". References keep shared and circular values intact.
 
 ## Overview
@@ -38,8 +38,8 @@ Strings that really start with `$` get an extra `$` in front, so a reader never 
 stringify({ price: '$5', literal: '$' });
 // {"price":"$$5","literal":"$$"}
 
-stringify(['$G', 1]);
-// ["$$G",1]
+stringify(['$A', 1]);
+// ["$$A",1]
 ```
 
 This rule makes reading simple. A string that starts with one `$` is always a marker. An array is special only if its first element is a marker string. Object keys are never escaped, because keys are never markers.
@@ -180,7 +180,7 @@ The buffer is either a `$B` marker or a reference to an earlier ArrayBuffer. Thi
 
 ```js
 stringify([new Uint8Array(buffer), new Uint16Array(buffer)]);
-// ["$G",[["$:Uint8Array","$BAQIDBA=="],["$:Uint16Array","$R2"]]]
+// [["$:Uint8Array","$BAQIDBA=="],["$:Uint16Array","$R2"]]
 ```
 
 ### Custom types
@@ -218,9 +218,9 @@ const node = new Node('a');
 node.next = node;
 
 stringify(node, { Node: (n) => n instanceof Node && { name: n.name, next: n.next } });
-// ["$G",["$:Node",{"name":"a","next":"$R0"}]]
+// ["$:Node",{"name":"a","next":"$R0"}]
 
-parse('["$G",["$:Node",{"name":"a","next":"$R0"}]]', {
+parse('["$:Node",{"name":"a","next":"$R0"}]', {
 	Node: {
 		create: () => new Node(''),
 		fill: (n, payload) => {
@@ -291,34 +291,24 @@ JSON has no way to say "this is the same object as that one". Without references
 ```js
 const shared = { a: 1 };
 stringify([shared, shared]);
-// ["$G",[{"a":1},"$R1"]]
+// [{"a":1},"$R1"]
 
 const obj = { message: 'hello' };
 obj.self = obj;
 stringify(obj);
-// ["$G",{"message":"hello","self":"$R0"}]
+// {"message":"hello","self":"$R0"}
 ```
 
-### The `$G` wrapper
-
-A root that contains a reference is wrapped as `["$G", value]`. This tells the reader to number the values in that root. A root without references is not wrapped, so the reader skips the numbering work:
+Only the same value met again is a reference. Two values that are equal but not the same one are each written out:
 
 ```js
-// two equal objects, but not the same one: nothing is referred to, so no wrapper
 stringify([{ a: 1 }, { a: 1 }]);
 // [{"a":1},{"a":1}]
-
-// the same object twice: the second is a reference, so the root is wrapped
-const obj = { a: 1 };
-stringify([obj, obj]);
-// ["$G",[{"a":1},"$R1"]]
 ```
-
-`$G` is only allowed as the very top of a root, with exactly one value after it. A reader also accepts a wrapped root that has no references in it.
 
 ### Which values get a number
 
-Within a wrapped root, the reader numbers values in the order it meets them as it reads through the JSON, starting with the root value itself at 0. A value is numbered when the reader reaches it, before its contents, which is why a value can refer to itself or to anything that contains it.
+The reader numbers values in the order it meets them as it reads through the JSON, starting with the root value itself at 0. Nothing in the output says whether it has references in it, so a reader numbers values whether or not anything refers to them. A value is numbered when the reader reaches it, before its contents, which is why a value can refer to itself or to anything that contains it.
 
 These get a number:
 
@@ -327,7 +317,7 @@ These get a number:
 - Every string at least 32 characters long (`MIN_SHARED_STRING`, counted in UTF-16 code units, as JavaScript's `length` counts them). The first time such a string appears it is written out. After that it is a reference.
 - The payload inside a tagged array, if it is an object or array. It takes the number right after its owner. So the array inside `["$:Map", [...]]`, the array inside `["$:Set", [...]]`, the `[buffer, byteOffset, length]` array of a partial view and the object inside `["$:null", {...}]` each take one number. A custom type's payload is numbered in the same way.
 
-These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts, the `$G` array itself, and promises (`$P`).
+These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts and promises (`$P`).
 
 The order follows the JSON text, with one detail for writers in other languages. JavaScript always lists an object's array-index keys (`"0"`, `"1"`, … up to 2³² − 2) first, in ascending order, and then the other keys in the order they were added. `JSON.parse` keeps that order, so the reader meets index keys first. A writer has to put them first too:
 
@@ -335,7 +325,7 @@ The order follows the JSON text, with one detail for writers in other languages.
 const first = { n: 1 };
 const second = { n: 2 };
 stringify({ b: first, 1: second, again: [first, second] });
-// ["$G",{"1":{"n":2},"b":{"n":1},"again":["$R2","$R1"]}]
+// {"1":{"n":2},"b":{"n":1},"again":["$R2","$R1"]}
 ```
 
 ### Numbering examples
@@ -347,13 +337,13 @@ const a = { name: 'devalue' };
 const b = new Date(0);
 const c = [a];
 stringify({ a, b, c, again: [a, b, c] });
-// ["$G",{"a":{"name":"devalue"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}]
+// {"a":{"name":"devalue"},"b":"$D0","c":["$R1"],"again":["$R1","$R2","$R3"]}
 ```
 
 Long strings. 0 is the array, 1 is the string:
 
 ```js
-stringify(['x'.repeat(32), 'x'.repeat(32)]); // ["$G",["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","$R1"]]
+stringify(['x'.repeat(32), 'x'.repeat(32)]); // ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","$R1"]
 stringify(['x'.repeat(31), 'x'.repeat(31)]); // ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
 ```
 
@@ -362,7 +352,7 @@ A long string that starts with `$` is written once in its escaped form and then 
 ```js
 const s = '$' + 'x'.repeat(40);
 stringify({ a: s, b: s });
-// ["$G",{"a":"$$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","b":"$R1"}]
+// {"a":"$$xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","b":"$R1"}
 ```
 
 A Map's payload takes a number. 0 is the outer array, 1 is the Map, 2 is its entries array and 3 is `shared` (`'k'` is too short to be numbered):
@@ -371,14 +361,14 @@ A Map's payload takes a number. 0 is the outer array, 1 is the Map, 2 is its ent
 const shared = { a: 1 };
 const map = new Map([['k', shared]]);
 stringify([map, shared, map]);
-// ["$G",[["$:Map",["k",{"a":1}]],"$R3","$R1"]]
+// [["$:Map",["k",{"a":1}]],"$R3","$R1"]
 ```
 
 A null-prototype object's inner object takes a number. 1 is the `$:null` value, 2 is the `{"a":1}` inside it and 3 is `shared`:
 
 ```js
 stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
-// ["$G",[["$:null",{"a":1}],{"a":1},"$R3"]]
+// [["$:null",{"a":1}],{"a":1},"$R3"]
 ```
 
 A custom value and its payload. 1 is the Vector, 2 is its payload `[1,2]` and 3 is `shared`:
@@ -386,7 +376,7 @@ A custom value and its payload. 1 is the Vector, 2 is its payload `[1,2]` and 3 
 ```js
 const v = new Vector(1, 2);
 stringify([v, shared, shared, v], { Vector: (x) => x instanceof Vector && [x.x, x.y] });
-// ["$G",[["$:Vector",[1,2]],{"a":1},"$R3","$R1"]]
+// [["$:Vector",[1,2]],{"a":1},"$R3","$R1"]
 ```
 
 A partial view. 1 is the first view, 2 is its `[buffer, byteOffset, length]` array, 3 is the buffer and 4 is the second view:
@@ -394,14 +384,14 @@ A partial view. 1 is the first view, 2 is its `[buffer, byteOffset, length]` arr
 ```js
 const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
 stringify([new Uint8Array(buffer, 1, 2), new Uint8Array(buffer, 1, 2)]);
-// ["$G",[["$:Uint8Array",["$BAQIDBA==",1,2]],["$:Uint8Array",["$R3",1,2]]]]
+// [["$:Uint8Array",["$BAQIDBA==",1,2]],["$:Uint8Array",["$R3",1,2]]]
 ```
 
 A box comes before the primitive inside it. 1 is the box and 2 is the long string:
 
 ```js
 stringify([Object(long), long]);
-// ["$G",[["$:Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]]
+// [["$:Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]
 ```
 
 ### How a reference is written
@@ -412,7 +402,7 @@ If a custom value's payload refers back to the custom value itself, the reader t
 
 ### Writing without references
 
-With `{ references: false }`, `stringify` never writes `$R` or `$G`. A shared value is written out in full each time it appears, and a circular value throws `Cannot stringify a circular reference when references is false`.
+With `{ references: false }`, `stringify` never writes `$R`. A shared value is written out in full each time it appears, and a circular value throws `Cannot stringify a circular reference when references is false`.
 
 ```js
 const shared = { a: 1 };
@@ -420,7 +410,7 @@ stringify([shared, shared], undefined, { references: false });
 // [{"a":1},{"a":1}]
 ```
 
-`parse` with `{ references: false }` rejects any `$G` before it reads it, and rejects the same `$P` appearing twice, with `Cannot parse a repeated reference when references is false`. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
+`parse` with `{ references: false }` numbers nothing. It rejects the first `$R` it meets, whatever its number, and the same `$P` appearing twice, with `Cannot parse a repeated reference when references is false`. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
 
 ## Promises
 
@@ -468,26 +458,31 @@ await stringifyAsync([p, p], undefined, { references: false });
 
 ### References across roots
 
-The main root and each result are separate roots. Each one is wrapped in `$G` only if something refers to a value in it, and each numbers its own values from 0. A plain `"$R<n>"` always means value `n` of the root it is in.
-
-To point into another root, a reference names that root: `"$R<id>:<n>"` means value `n` of what promise `id` resolved to. The main root is id 0. A reference can only point into a root that came earlier in the output, and that root has to be wrapped.
+The main root and each result are separate roots, but values are numbered through the whole output. The roots are read in the order they appear, and the first numbered value of a result takes the number after the last one of the root before it. So a reference is written the same way wherever it points: at a value earlier in its own root, in the main root, or in a result that came earlier in the output.
 
 ```js
+// 0 is the main root and 1 is author. the result is 2
 const author = { id: 1 };
 await stringifyAsync({ author, post: Promise.resolve({ author }) });
-// ["$A",["$G",{"author":{"id":1},"post":"$P1"}],1,{"author":"$R0:1"}]
+// ["$A",{"author":{"id":1},"post":"$P1"},1,{"author":"$R1"}]
 
-// b settles first, so author is written there, and a refers back to it
+// b settles first, so its result comes first: the array is 1 and author is 2
 await stringifyAsync({ a: delay(10, { author }), b: delay(1, [author]) });
-// ["$A",{"a":"$P1","b":"$P2"},2,["$G",[{"id":1}]],1,{"author":"$R2:1"}]
+// ["$A",{"a":"$P1","b":"$P2"},2,[{"id":1}],1,{"author":"$R2"}]
+
+// 0 is the main root and 1 is one. the result is 2 and two is 3
+const one = { n: 1 };
+const two = { n: 2 };
+await stringifyAsync({ one, p: Promise.resolve([two, two, one]) });
+// ["$A",{"one":{"n":1},"p":"$P1"},1,[{"n":2},"$R3","$R1"]]
 
 const value = { name: 'root' };
 value.self = Promise.resolve(value);
 await stringifyAsync(value);
-// ["$A",["$G",{"name":"root","self":"$P1"}],1,"$R0:0"]
+// ["$A",{"name":"root","self":"$P1"},1,"$R0"]
 ```
 
-The main root in the first example is wrapped because the result refers into it. A writer only knows that once the later result has been written.
+A writer keeps one count for the whole output, and a reader keeps one list of numbered values.
 
 ### Rejections and errors
 
@@ -508,13 +503,13 @@ const result = parse('["$A",{"a":1,"user":"$P1","b":2},1,{"name":"Ada"}]');
 // { a: 1, user: Promise { { name: 'Ada' } }, b: 2 }
 ```
 
-The reader can stay synchronous because the whole text is already there. Keeping it synchronous also means `parse` can be used in exactly the same places as before. A thenable comes back as a native promise. A result whose id no `$P` uses is read and then thrown away.
+The reader can stay synchronous because the whole text is already there. Keeping it synchronous also means `parse` can be used in exactly the same places as before. A thenable comes back as a native promise. A result whose id no `$P` uses is read, so its values take their numbers, and then thrown away.
 
 ### Streaming
 
 The layout is designed so that it could be streamed. The main root comes first, results follow in the order they settle, and every reference points backwards. A writer could send the root as soon as it has walked it and send each `id, result` pair when its promise settles. A reader could then resolve each promise as its pair arrives.
 
-`devalue` does not do this today. `stringifyAsync` returns one string once every promise has settled, and `parse` needs the whole text. A streaming writer would also have to decide about `$G` up front, because whether an earlier root needs it depends on later results. Wrapping every root works, since a reader accepts a wrapped root with no references in it. The exception is `references: false`, where `$G` is never allowed.
+`devalue` does not do this today. `stringifyAsync` returns one string once every promise has settled, and `parse` needs the whole text.
 
 ## What a reader rejects
 
@@ -533,18 +528,15 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 ### Markers in the wrong place
 
 - `"$h"` anywhere except directly inside an ordinary array: `"$h"`, `{"a":"$h"}`, `["$:Set",["$h"]]`.
-- `$G` anywhere except the top of a root, or with other than one value: `["$G"]`, `["$G",1,2]`, `[["$G",{}]]`, `["$G",["$G",{}]]`.
 - `$A` anywhere except the very top: `[["$A",1]]`.
 - `$P` when there is no `$A`: `"$P1"`, `["$P1"]`.
 
 ### Bad references
 
-- A reference in a root that is not wrapped: `[{},"$R1"]`.
-- A reference forward, or to a number that does not exist: `["$G",["$R1",{}]]`, `["$G",[{},"$R4294967296"]]`.
-- A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R"`.
-- A reference into a root that is missing, comes later or is not wrapped: `["$G",[{},"$R0:1"]]` (no `$A`), `["$A",{"a":{},"p":"$P1"},1,["$R0:1"]]` (main root not wrapped), `["$A",["$G",{"a":"$R1:0","p":"$P1"}],1,["$G",[{}]]]` (root 1 comes later).
-- A custom value that refers to itself before its payload exists: `["$G",["$:Custom","$R0"]]` throws `Invalid circular reference`.
-- A boxed primitive or typed array that refers to itself from inside its payload, such as `["$G",["$:Object","$R0"]]` or `["$G",["$:Uint8Array","$R0"]]`, throws `Invalid circular reference` too.
+- A reference forward, or to a number that does not exist: `["$R1",{}]`, `[{},"$R4294967296"]`. A reference from the main root to a value in a result is a forward one, since results come later: `["$A",{"a":"$R3","p":"$P1"},1,[{}]]`.
+- A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R0:1"`, `"$R"`.
+- A custom value that refers to itself before its payload exists: `["$:Custom","$R0"]` throws `Invalid circular reference`.
+- A boxed primitive or typed array that refers to itself from inside its payload, such as `["$:Object","$R0"]` or `["$:Uint8Array","$R0"]`, throws `Invalid circular reference` too.
 
 ### Tagged arrays with the wrong shape
 
@@ -556,11 +548,11 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 ### Checks that keep the reader safe
 
-- **Typed arrays only accept a real buffer.** Without this check, `["$:Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$:Uint8Array",1000000000]`, `["$:Uint8Array",{"length":2}]`, `["$:Uint8Array","AQID"]`, a reference to a non-buffer `["$G",[{},["$:Uint8Array","$R1"]]]` and a reference to itself `["$G",["$:Uint8Array","$R0"]]`. The reader rejects bounds after the tag, `["$:Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$:Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
+- **Typed arrays only accept a real buffer.** Without this check, `["$:Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$:Uint8Array",1000000000]`, `["$:Uint8Array",{"length":2}]`, `["$:Uint8Array","AQID"]`, a reference to a non-buffer `[{},["$:Uint8Array","$R1"]]` and a reference to itself `["$:Uint8Array","$R0"]`. The reader rejects bounds after the tag, `["$:Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$:Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
 - **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$:null` too, throws `Cannot parse an object with a __proto__ property`. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
 - **Sparse arrays only hold elements, and their length costs nothing.** The length has to be a valid array length and every index a valid array index, so nothing else, such as `__proto__`, can be set: `["$S",-3]`, `["$S",1.5]`, `["$S",5,-1,1]`, `["$S",1,"__proto__",{}]`. The length comes from the input instead of being limited by its size, so the reader builds the array without allocating memory in proportion to the length.
-- **Promise ids are whole numbers of at least 1.** 0 is the main root, so a result for promise 0 would replace the root that `"$R0:n"` points into. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
-- **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,["$G","$P1"]]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]`.
+- **Promise ids are whole numbers of at least 1.** Promises are numbered from 1, so there is no promise 0 for a result to belong to. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
+- **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]`.
 - **`$A` has the right shape.** It needs a root plus whole `id, result` pairs: `["$A"]`, `["$A","$P1",1]` and `["$A","$P1",1,5,2]` are rejected.
 
 ### Markers that are read loosely
@@ -601,35 +593,33 @@ await stringifyAsync(team, { Point: (v) => v instanceof Point && [v.x, v.y] });
 The output, all on one line:
 
 ```text
-["$A",["$G",{"lead":{"name":"Ada","team":"$R0"},"joined":"$D1700000000000","roles":["$:Map",["$R1","admin"]],"home":["$:Point",[3,4]],"stats":"$P1"}],1,{"lead":"$R0:1","score":"$n10"}]
+["$A",{"lead":{"name":"Ada","team":"$R0"},"joined":"$D1700000000000","roles":["$:Map",["$R1","admin"]],"home":["$:Point",[3,4]],"stats":"$P1"},1,{"lead":"$R1","score":"$n10"}]
 ```
 
 The same output spread out, with the number of each numbered value:
 
 ```
 ["$A",                                  there is a promise, so the output is [$A, root, id, result]
-  ["$G",                                the main root contains references, so it is wrapped
-    {                                   #0  team
-      "lead": {                         #1  ada
-        "name": "Ada",
-        "team": "$R0"                   ada.team is team (#0): the cycle
-      },
-      "joined": "$D1700000000000",      #2  the Date, as milliseconds
-      "roles": ["$:Map",                #3  the Map
-        [                               #4  the Map's payload: [key, value]
-          "$R1",                        the key is ada (#1)
-          "admin"
-        ]
-      ],
-      "home": ["$:Point",               #5  the custom value
-        [3, 4]                          #6  its payload, what the reducer returned
-      ],
-      "stats": "$P1"                    promise 1 goes here (promises are not numbered)
-    }
-  ],
+  {                                     #0  team, the main root
+    "lead": {                           #1  ada
+      "name": "Ada",
+      "team": "$R0"                     ada.team is team (#0): the cycle
+    },
+    "joined": "$D1700000000000",        #2  the Date, as milliseconds
+    "roles": ["$:Map",                  #3  the Map
+      [                                 #4  the Map's payload: [key, value]
+        "$R1",                          the key is ada (#1)
+        "admin"
+      ]
+    ],
+    "home": ["$:Point",                 #5  the custom value
+      [3, 4]                            #6  its payload, what the reducer returned
+    ],
+    "stats": "$P1"                      promise 1 goes here (promises are not numbered)
+  },
   1,                                    what promise 1 resolved to:
-  {                                     a new root, not wrapped, since nothing refers into it
-    "lead": "$R0:1",                    value #1 of the main root (0), which is ada
+  {                                     #7  a new root. numbers carry on from the main root
+    "lead": "$R1",                      ada (#1), in the main root
     "score": "$n10"                     the BigInt 10n
   }
 ]
