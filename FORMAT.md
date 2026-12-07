@@ -234,24 +234,11 @@ parse('["$:Node",{"name":"a","next":"$R0"}]', {
 
 In a cycle through several custom types, only the ones that are referred to before their payload is complete need to be two-stage.
 
-### Revivers named after built-in types
+### Names used by built-in types
 
-A reviver named after a built-in type takes that type over. It is given what the type was written as:
+A custom type can't be named `Map`, `Set`, `Object`, `null`, `DataView` or after a typed array such as `Uint8Array`, because its values would be written as the tag of that built-in type. Passing a reducer or reviver with one of these names throws `Cannot use a reducer named Map, which is a built-in type` (or `reviver`). Built-in types are always read as themselves.
 
-| Reviver name                                                         | Is given                                                                        |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `Map`                                                                | the array `[key, value, key, value, ...]`                                       |
-| `Set`                                                                | the array `[value, ...]`                                                        |
-| `Object`                                                             | the primitive                                                                   |
-| `null`                                                               | a plain object with the same properties                                         |
-| `Uint8Array`, `DataView` and the other views                         | the `ArrayBuffer`, or `[buffer, byteOffset, length]`                            |
-| `Date`                                                               | the time in milliseconds, such as `1700000000000`, or `NaN` for an invalid date |
-| `RegExp`                                                             | `[source, flags]`, for example `['ab+c', 'gi']`                                 |
-| `BigInt`                                                             | the digits as a string                                                          |
-| `ArrayBuffer`                                                        | the base64 text                                                                 |
-| `URL`, `URLSearchParams`, `Temporal.Duration`, `Temporal.Instant`, … | the text after the marker                                                       |
-
-This works because every tagged array has exactly one payload. A built-in is read the same way as a custom type, and it is numbered the same way too (see below), so references after it point at the same values whether or not a reviver takes it over.
+Other names are fine. A built-in type written as a marker, such as a Date (`"$D…"`) or a URL (`"$U…"`), never reaches a reviver, so a custom type named `Date` is written as `["$:Date", payload]` and kept apart from real dates.
 
 ## Holes and sparse arrays
 

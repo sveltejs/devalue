@@ -7,7 +7,13 @@ import {
 	format_path,
 	stringify_string
 } from './utils.js';
-import { DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
+import {
+	DOLLAR,
+	MIN_SHARED_STRING,
+	TAGGED_TYPES,
+	TEMPORAL_TYPES,
+	VIEW_TYPES
+} from './constants.js';
 import { encode64 } from './base64.js';
 import { default_stringify_operations as defaults, merge_operations } from './operations.js';
 
@@ -36,8 +42,7 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 // and every string of MIN_SHARED_STRING characters or more. `$R` refers to
 // one of those numbers.
 //
-// Every tagged array is its tag and exactly one payload, so a reviver named
-// after a built-in type is given that payload, as for a custom type. The
+// Every tagged array is its tag and exactly one payload. The
 // tagged array takes one number, for the value it stands for, and the payload
 // is numbered like any other value. So the array inside ["$:Map", [...]], the
 // buffer of a typed array and the object inside ["$:null", {...}] each take
@@ -107,7 +112,11 @@ function writer(value, reducers, options, async) {
 	const fast = !options?.operations;
 
 	/** @type {Array<{ tag: string, fn: (value: any) => any }>} */
-	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => ({ tag: `$:${key}`, fn }));
+	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => {
+		if (TAGGED_TYPES.has(key))
+			throw new Error(`Cannot use a reducer named ${key}, which is a built-in type`);
+		return { tag: `$:${key}`, fn };
+	});
 
 	/** @type {Map<any, number>} */
 	const seen = new Map();
@@ -700,7 +709,7 @@ function writer(value, reducers, options, async) {
 
 					// what follows the tag in a tagged array is numbered like any
 					// other value, so the object in ["$:null", {...}] takes a number
-					// too. a reviver named `null` then counts as the built-in does
+					// too
 					if (references && shape.kind === 'null-proto') count += 1;
 
 					out = object(thing, shape.keys);

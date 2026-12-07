@@ -181,18 +181,7 @@ const node = devalue.parse(stringified, {
 });
 ```
 
-A reviver named after a built-in type takes it over, and is given what that type was written as:
-
-| Reviver                                  | Is given                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| `Map`                                    | `[key, value, key, value, ...]`                                                |
-| `Set`                                    | `[value, ...]`                                                                 |
-| `null` (null-prototype objects)          | a plain object with the same properties                                        |
-| `Uint8Array`, `DataView` and other views | the `ArrayBuffer`, or `[buffer, byteOffset, length]` for a view of part of one |
-| `Date`                                   | the time in milliseconds, or `NaN` for an invalid date                         |
-| `RegExp`                                 | `[source, flags]`                                                              |
-| `URL`, `URLSearchParams`, `BigInt`       | the text or the digits                                                         |
-| `ArrayBuffer`                            | the base64 text                                                                |
+Built-in types are always read as themselves. A reviver or reducer can't be named `Map`, `Set`, `Object`, `null`, `DataView` or after a typed array such as `Uint8Array`, since those names are used for built-in types in the output, and `parse` or `stringify` throws if one is. Other names are fine: a custom type named `Date` is kept apart from real dates.
 
 You can also use custom types with `uneval` by specifying a custom replacer:
 

@@ -38,3 +38,13 @@ export const VIEW_TYPES = /* @__PURE__ */ new Set([
 export const ZERO = 48; // 0
 export const DOLLAR = 36; // $
 export const COLON = 58; // :
+
+// built-in types written as tagged arrays. a reducer or reviver can't have one
+// of these names, since its values would be mistaken for the built-in type
+export const TAGGED_TYPES = /* @__PURE__ */ new Set([
+	'Map',
+	'Set',
+	'Object',
+	'null',
+	...VIEW_TYPES
+]);

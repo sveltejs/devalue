@@ -1,6 +1,14 @@
 /** @import { ParseOperations, ParseOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
 import { decode64 } from './base64.js';
-import { COLON, DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES, ZERO } from './constants.js';
+import {
+	COLON,
+	DOLLAR,
+	MIN_SHARED_STRING,
+	TAGGED_TYPES,
+	TEMPORAL_TYPES,
+	VIEW_TYPES,
+	ZERO
+} from './constants.js';
 import { default_parse_operations as defaults, merge_operations } from './operations.js';
 import { digits, is_valid_array_index, is_valid_array_len } from './utils.js';
 
@@ -96,36 +104,12 @@ function revive(payload, revivers, options, copy) {
 		break;
 	}
 
-	/**
-	 * A custom reviver named after a built-in type that is written as text takes
-	 * over that type. It is given what the text stands for: the time for a Date,
-	 * `[source, flags]` for a RegExp, and the text itself otherwise. Without one,
-	 * `fallback` is used
-	 * @template {((payload: any) => any) | undefined} F
-	 * @param {string} name
-	 * @param {F} fallback
-	 * @returns {((payload: any) => any) | F}
-	 */
-	function shadow(name, fallback) {
-		if (!revivers || !Object.hasOwn(revivers, name)) return fallback;
-
-		const reviver = revivers[name];
-		if (typeof reviver === 'function') return reviver;
-
-		// a value written as text can't refer to itself, so the two stages run together
-		return (/** @type {any} */ payload) => {
-			const value = reviver.create();
-			reviver.fill(value, payload);
-			return value;
-		};
+	if (revivers) {
+		for (const name in revivers) {
+			if (TAGGED_TYPES.has(name))
+				throw new Error(`Cannot use a reviver named ${name}, which is a built-in type`);
+		}
 	}
-
-	const date_reviver = shadow('Date', (time) => ops.fromTime(time));
-	const regexp_reviver = shadow('RegExp', ([source, flags]) =>
-		ops.fromRegExpInfo(source, flags || undefined)
-	);
-	const bigint_reviver = shadow('BigInt', (s) => ops.fromPrimitive(BigInt(s)));
-	const buffer_reviver = shadow('ArrayBuffer', (s) => ops.fromArrayBuffer(decode64(s)));
 
 	/**
 	 * @template T
@@ -202,15 +186,6 @@ function revive(payload, revivers, options, copy) {
 	}
 
 	/**
-	 * A URL, URLSearchParams or Temporal value
-	 * @param {StringValueTag} tag
-	 * @param {string} value
-	 */
-	function text(tag, value) {
-		return shadow(tag, (s) => ops.fromStringValue(tag, s))(value);
-	}
-
-	/**
 	 * @param {string} s
 	 * @returns {any}
 	 */
@@ -236,7 +211,7 @@ function revive(payload, revivers, options, copy) {
 
 			// n
 			case 110:
-				return bigint_reviver(s.slice(2));
+				return ops.fromPrimitive(BigInt(s.slice(2)));
 
 			// R
 			case 82:
@@ -252,7 +227,7 @@ function revive(payload, revivers, options, copy) {
 				const negative = s.charCodeAt(2) === 45;
 				const n = digits(s, negative ? 3 : 2, s.length);
 				const time = n === -1 ? NaN : negative ? -n : n;
-				return register(date_reviver(time));
+				return register(ops.fromTime(time));
 			}
 
 			// X
@@ -262,26 +237,26 @@ function revive(payload, revivers, options, copy) {
 
 				const source = s.slice(slash + 1);
 				const flags = s.slice(2, slash);
-				return register(regexp_reviver([source, flags]));
+				return register(ops.fromRegExpInfo(source, flags || undefined));
 			}
 
 			// B
 			case 66:
-				return register(buffer_reviver(s.slice(2)));
+				return register(ops.fromArrayBuffer(decode64(s.slice(2))));
 
 			// U
 			case 85:
-				return register(text('URL', s.slice(2)));
+				return register(ops.fromStringValue('URL', s.slice(2)));
 
 			// Q
 			case 81:
-				return register(text('URLSearchParams', s.slice(2)));
+				return register(ops.fromStringValue('URLSearchParams', s.slice(2)));
 
 			// T
 			case 84: {
 				const tag = TEMPORAL_TYPES[s.charCodeAt(2) - ZERO];
 				if (tag === undefined) invalid();
-				return register(text(/** @type {StringValueTag} */ (tag), s.slice(3)));
+				return register(ops.fromStringValue(/** @type {StringValueTag} */ (tag), s.slice(3)));
 			}
 		}
 
@@ -436,38 +411,14 @@ function revive(payload, revivers, options, copy) {
 	 * @param {string} name
 	 */
 	function tagged(v, name) {
-		if (revivers && Object.hasOwn(revivers, name)) {
-			if (v.length !== 2) invalid();
-
-			const reviver = revivers[name];
-
-			// `{ create, fill }`: the value exists before its payload is read, so
-			// the payload can refer to it
-			if (typeof reviver !== 'function') {
-				const value = register(reviver.create());
-				reviver.fill(value, build(v[1]));
-				return value;
-			}
-
-			if (values === null) return reviver(build(v[1]));
-
-			const n = values.push(PENDING) - 1;
-			const value = reviver(build(v[1]));
-			values[n] = value;
-
-			return value;
-		}
-
 		switch (name) {
 			case 'Map': {
 				// [key, value, key, value, ...]
 				const entries = v[1];
 				if (v.length !== 2 || !Array.isArray(entries) || entries.length % 2 !== 0) invalid();
 
-				// a reviver named `Map` would be given the entries array, which takes a
-				// number of its own, so one is taken here too to keep later references
-				// lined up. there is no separate array here, so both numbers stand for
-				// the Map
+				// the entries array takes a number of its own, as any payload does.
+				// there is no separate array here, so both numbers stand for the Map
 				const map = register(register(ops.createMap()));
 
 				for (let i = 0; i < entries.length; i += 2) {
@@ -482,7 +433,7 @@ function revive(payload, revivers, options, copy) {
 				if (v.length !== 2 || !Array.isArray(members)) invalid();
 
 				// numbered as for a Map: one number for the Set, and one for the array
-				// of members a reviver named `Set` would be given
+				// of members
 				const set = register(register(ops.createSet()));
 
 				for (let i = 0; i < members.length; i += 1) ops.addValue(set, build(members[i]));
@@ -509,8 +460,7 @@ function revive(payload, revivers, options, copy) {
 				}
 
 				// numbered as for a Map: one number for the value, and one for the
-				// object after the tag, which a reviver named `null` would be given.
-				// both stand for the new object
+				// object after the tag. both stand for the new object
 				return properties(register(register(ops.createNullPrototypeObject())), raw);
 			}
 		}
@@ -525,8 +475,7 @@ function revive(payload, revivers, options, copy) {
 			if (v.length !== 2 || (part && raw.length !== 3)) invalid();
 
 			// the view takes a number, and so does [buffer, byteOffset, length] when
-			// there is one, as a reviver would be given that array. both stand for
-			// the view. the buffer is numbered after them, when it is built
+			// there is one. both stand for the view. the buffer is numbered after them, when it is built
 			const n = values === null ? -1 : values.push(PENDING) - 1;
 			if (part && values !== null) values.push(PENDING);
 
@@ -543,6 +492,28 @@ function revive(payload, revivers, options, copy) {
 			}
 
 			return view;
+		}
+
+		if (revivers && Object.hasOwn(revivers, name)) {
+			if (v.length !== 2) invalid();
+
+			const reviver = revivers[name];
+
+			// `{ create, fill }`: the value exists before its payload is read, so
+			// the payload can refer to it
+			if (typeof reviver !== 'function') {
+				const value = register(reviver.create());
+				reviver.fill(value, build(v[1]));
+				return value;
+			}
+
+			if (values === null) return reviver(build(v[1]));
+
+			const n = values.push(PENDING) - 1;
+			const value = reviver(build(v[1]));
+			values[n] = value;
+
+			return value;
 		}
 
 		throw new Error(`Unknown type ${name}`);

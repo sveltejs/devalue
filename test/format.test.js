@@ -167,109 +167,62 @@ describe('reducers', () => {
 	});
 });
 
-describe('custom revivers named after built-in types', () => {
+describe('built-in types', () => {
+	// built-in types written as tagged arrays
+	const tagged = ['Map', 'Set', 'Object', 'null', 'Uint8Array', 'DataView'];
+
+	test.each(tagged)('a reviver named %s throws', (name) => {
+		const message = `Cannot use a reviver named ${name}, which is a built-in type`;
+		expect(() => parse('1', { [name]: () => 0 })).toThrow(message);
+		expect(() => unflatten(1, { [name]: () => 0 })).toThrow(message);
+	});
+
+	test.each(tagged)('a reducer named %s throws', async (name) => {
+		const message = `Cannot use a reducer named ${name}, which is a built-in type`;
+		expect(() => stringify(1, { [name]: () => false })).toThrow(message);
+		await expect(stringifyAsync(1, { [name]: () => false })).rejects.toThrow(message);
+	});
+
+	// built-in types written as text are always read as themselves
 	test.each([
-		{ name: 'Date', value: new Date(1700000000000), given: 1700000000000 },
-		{ name: 'Date', value: new Date(NaN), given: NaN },
-		{ name: 'RegExp', value: /ab+c/gi, given: ['ab+c', 'gi'] },
-		{ name: 'RegExp', value: /a\/b/, given: ['a\\/b', ''] },
-		{ name: 'BigInt', value: 123n, given: '123' },
-		{ name: 'ArrayBuffer', value: new Uint8Array([1, 2, 3]).buffer, given: 'AQID' },
-		{
-			name: 'URL',
-			value: new URL('https://example.com/a?b=1'),
-			given: 'https://example.com/a?b=1'
-		},
-		{ name: 'URLSearchParams', value: new URLSearchParams('a=1&b=2'), given: 'a=1&b=2' }
-	])('$name is given $given', ({ name, value, given }) => {
-		const calls = [];
-		const revivers = {
-			[name]: (text) => {
-				calls.push(text);
-				return { revived: text };
-			}
-		};
+		{ name: 'Date', value: new Date(5) },
+		{ name: 'Date', value: new Date(NaN) },
+		{ name: 'RegExp', value: /ab+c/gi },
+		{ name: 'BigInt', value: 123n },
+		{ name: 'ArrayBuffer', value: new Uint8Array([1, 2, 3]).buffer },
+		{ name: 'URL', value: new URL('https://example.com/a?b=1') },
+		{ name: 'URLSearchParams', value: new URLSearchParams('a=1&b=2') }
+	])('a reviver named $name is not given a $name', ({ name, value }) => {
+		let calls = 0;
+		const json = stringify([value]);
+		const result = parse(json, { [name]: () => (calls += 1) });
 
-		expect(parse(stringify([value]), revivers)).toEqual([{ revived: given }]);
-		expect(calls).toEqual([given]);
+		expect(calls).toBe(0);
+		expect(result).toEqual(parse(json));
+		expect(Object(result[0])).toBeInstanceOf(Object(value).constructor);
 	});
 
-	// a tagged built-in is its tag and one payload, as a custom type is, and a
-	// reviver named after it is given that payload
-	const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
-
-	test.each([
-		{
-			name: 'Map',
-			value: new Map([
-				['a', 1],
-				[2, 'b']
-			]),
-			given: ['a', 1, 2, 'b']
-		},
-		{ name: 'Map', value: new Map(), given: [] },
-		{ name: 'Set', value: new Set(['x']), given: ['x'] },
-		{ name: 'Set', value: new Set(['x', 'y']), given: ['x', 'y'] },
-		{ name: 'null', value: Object.assign(Object.create(null), { a: 1 }), given: { a: 1 } },
-		{ name: 'Uint8Array', value: new Uint8Array(buffer), given: buffer },
-		{ name: 'Uint8Array', value: new Uint8Array(buffer, 1, 2), given: [buffer, 1, 2] },
-		{ name: 'DataView', value: new DataView(buffer, 1, 2), given: [buffer, 1, 2] }
-	])('a $name reviver is given the payload', ({ name, value, given }) => {
-		const calls = [];
-		const revivers = {
-			[name]: (payload) => {
-				calls.push(payload);
-				return 'revived';
+	test('a custom type named Date is not mixed up with dates', () => {
+		class CoolDate {
+			constructor(value) {
+				this.value = value;
 			}
-		};
-
-		expect(parse(stringify([value]), revivers)).toEqual(['revived']);
-		expect(calls).toEqual([given]);
-	});
-
-	test('a Map that contains itself is read like a custom type that does', () => {
-		const map = new Map();
-		map.set('self', map);
-		const json = stringify(map);
-
-		expect(() => parse(json, { Map: (entries) => ({ entries }) })).toThrow(
-			'Invalid circular reference'
-		);
-
-		const revived = parse(json, {
-			Map: {
-				create: () => ({ entries: null }),
-				fill: (value, entries) => {
-					value.entries = entries;
-				}
-			}
-		});
-
-		expect(revived.entries).toEqual(['self', revived]);
-	});
-
-	test('a two-stage reviver can take over a built-in written as text', () => {
-		const revived = parse(stringify([new Date(5)]), {
-			Date: {
-				create: () => ({ time: 0 }),
-				fill: (value, time) => {
-					value.time = time;
-				}
-			}
-		});
-
-		expect(revived).toEqual([{ time: 5 }]);
-	});
-
-	// the values after a tagged built-in must keep their numbers whether or not
-	// a reviver takes it over
-	describe.each([
-		{ name: 'parse', read: (json, revivers) => parse(json, revivers) },
-		{ name: 'unflatten', read: (json, revivers) => unflatten(JSON.parse(json), revivers) },
-		{
-			name: 'parse with operations',
-			read: (json, revivers) => parse(json, revivers, through_operations)
 		}
+
+		const date = new Date(5);
+		const json = stringify([new CoolDate('yesterday'), date], {
+			Date: (v) => v instanceof CoolDate && v.value
+		});
+		const result = parse(json, { Date: (value) => new CoolDate(value) });
+
+		expect(result).toEqual([new CoolDate('yesterday'), date]);
+		expect(result[1]).toBeInstanceOf(Date);
+	});
+
+	describe.each([
+		{ name: 'parse', read: (json) => parse(json) },
+		{ name: 'unflatten', read: (json) => unflatten(JSON.parse(json)) },
+		{ name: 'parse with operations', read: (json) => parse(json, undefined, through_operations) }
 	])('$name', ({ read }) => {
 		const shared = { id: 1 };
 
@@ -281,31 +234,8 @@ describe('custom revivers named after built-in types', () => {
 			{ name: 'Object', value: Object('x'.repeat(32)) },
 			{ name: 'Uint8Array', value: new Uint8Array(2) },
 			{ name: 'Uint8Array', value: new Uint8Array(new ArrayBuffer(4), 1, 2) }
-		])('references after a $name read with and without a reviver', ({ name, value }) => {
-			const json = stringify([value, shared, shared, value]);
-
-			const plain = read(json);
-			expect(plain[2]).toBe(plain[1]);
-			expect(plain[3]).toBe(plain[0]);
-
-			const taken = read(json, { [name]: () => ({ taken: name }) });
-			expect(taken[0]).toEqual({ taken: name });
-			expect(taken[1]).toEqual(shared);
-			expect(taken[2]).toBe(taken[1]);
-			expect(taken[3]).toBe(taken[0]);
-		});
-
-		test('a custom type named null keeps its numbers too', () => {
-			class Nothing {}
-			const nothing = new Nothing();
-
-			const json = stringify([nothing, shared, shared, nothing], {
-				null: (value) => value instanceof Nothing && { payload: shared }
-			});
-			const result = read(json, { null: () => new Nothing() });
-
-			expect(result[0]).toBeInstanceOf(Nothing);
-			expect(result[1]).toEqual(shared);
+		])('references after a $name', ({ value }) => {
+			const result = read(stringify([value, shared, shared, value]));
 			expect(result[2]).toBe(result[1]);
 			expect(result[3]).toBe(result[0]);
 		});
@@ -316,14 +246,6 @@ describe('custom revivers named after built-in types', () => {
 		const json = stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
 
 		expect(json).toBe('[["$:null",{"a":1}],{"id":1},"$R3"]');
-	});
-
-	test('a revived value can still be referenced', () => {
-		const date = new Date(0);
-		const result = parse(stringify([date, date]), { Date: (time) => ({ time }) });
-
-		expect(result[0]).toEqual({ time: 0 });
-		expect(result[1]).toBe(result[0]);
 	});
 });
 
@@ -815,11 +737,6 @@ describe('reading dates and sparse arrays', () => {
 				expect(result.getTime()).toBeNaN();
 			}
 		);
-
-		test('a Date reviver is given the time', () => {
-			expect(read('"$D5"', { Date: (time) => ({ time }) })).toEqual({ time: 5 });
-			expect(read('"$D"', { Date: (time) => ({ time }) })).toEqual({ time: NaN });
-		});
 	});
 
 	test('every time a Date can hold is read back', () => {

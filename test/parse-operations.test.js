@@ -220,8 +220,22 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 			return fn(fn === parse ? JSON.stringify(value) : value, revivers, options);
 		}
 
-		// a custom `ArrayBuffer` reviver takes over the built-in type, so it
-		// decides what a view is given as its backing buffer
+		// a view of a whole buffer has the buffer itself as its payload, where a
+		// custom value would read as [buffer, byteOffset, length], so then the
+		// custom value is written first and referred to
+		function view(tag, bounds, revivers) {
+			if (bounds.length) return revive(['$:' + tag, [['$:Fake', 0], ...bounds]], revivers);
+			return revive(
+				[
+					['$:Fake', 0],
+					['$:' + tag, '$R1']
+				],
+				revivers
+			)[1];
+		}
+
+		// what a view is given as its backing buffer can be a custom value, so a
+		// reviver decides what it is
 		const sparse = [];
 		sparse.length = 1024;
 
@@ -252,13 +266,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 						{ name: 'an array-like', revived: { length: 3 } }
 					])('rejects a backing buffer revived as $name', ({ revived }) => {
 						assert.throws(
-							() =>
-								revive(
-									['$:' + Constructor.name, bounds.length ? ['$BAA==', ...bounds] : '$BAA=='],
-									{
-										ArrayBuffer: () => revived
-									}
-								),
+							() => view(Constructor.name, bounds, { Fake: () => revived }),
 							(error) => error instanceof TypeError
 						);
 					});
@@ -281,12 +289,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 						'accepts genuine revived backing buffers (bounds=$bounds)',
 						({ bounds }) => {
 							const buffer = create();
-							const result = revive(
-								['$:' + Constructor.name, bounds.length ? ['$BAA==', ...bounds] : '$BAA=='],
-								{
-									ArrayBuffer: () => buffer
-								}
-							);
+							const result = view(Constructor.name, bounds, { Fake: () => buffer });
 
 							expect(result instanceof Constructor).toBeTruthy();
 							expect(result.buffer).toBe(buffer);
@@ -325,8 +328,8 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 			const buffer = create(fake);
 			assert.throws(
 				() =>
-					revive(['$:Uint8Array', '$BAA=='], {
-						ArrayBuffer: () => buffer
+					view('Uint8Array', [], {
+						Fake: () => buffer
 					}),
 				(error) => error instanceof TypeError
 			);
@@ -350,8 +353,8 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 							[Symbol.toStringTag]: { value: 'Object' }
 						});
 
-						const result = revive(['$:Uint8Array', '$BAA=='], {
-							ArrayBuffer: () => buffer
+						const result = view('Uint8Array', [], {
+							Fake: () => buffer
 						});
 
 						expect(result.buffer).toBe(buffer);
@@ -374,9 +377,15 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('validates previously revived backing buffers', () => {
 			assert.throws(
 				() =>
-					revive(['$BAA==', ['$:Uint8Array', '$R1']], {
-						ArrayBuffer: () => 1024
-					}),
+					revive(
+						[
+							['$:Fake', 0],
+							['$:Uint8Array', '$R1']
+						],
+						{
+							Fake: () => 1024
+						}
+					),
 				(error) => error instanceof TypeError
 			);
 		});
@@ -384,8 +393,8 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('allows custom view operations to use opaque revived buffers', () => {
 			const handle = {};
 			const result = revive(
-				['$:Uint8Array', ['$BAA==', 2, 4]],
-				{ ArrayBuffer: () => handle },
+				['$:Uint8Array', [['$:Fake', 0], 2, 4]],
+				{ Fake: () => handle },
 				{
 					operations: {
 						fromViewInfo: (tag, buffer, byteOffset, length) => {
