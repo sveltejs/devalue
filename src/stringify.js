@@ -67,7 +67,10 @@ function noop() {}
  * @param {StringifyOptions} [options]
  */
 export function stringify(value, reducers, options) {
-	return writer(value, reducers, options, false).only();
+	const w = writer(value, reducers, options, false);
+	w.write(value, 0, null);
+
+	return w.finish();
 }
 
 /**
@@ -121,9 +124,8 @@ function writer(value, reducers, options, async) {
 	let count = 0;
 
 	// one entry for each root that has been written, in the order they were:
-	// the main root, then what each promise resolved to. `stringify` writes its
-	// one root with `only` and never adds an entry. for each, its text and the
-	// number of its promise (0 for the main root)
+	// the main root, then what each promise resolved to. for each, its text and
+	// the number of its promise (0 for the main root)
 	/** @type {Array<{ text: string, id: number }>} */
 	const roots = [];
 
@@ -330,20 +332,6 @@ function writer(value, reducers, options, async) {
 		roots.push({ text: splice(text), id });
 	}
 
-	/** Writes `value`, which has no promises in it, as the only root */
-	function only() {
-		/** @type {string} */
-		let text;
-
-		try {
-			text = JSON.stringify(w(value));
-		} catch (e) {
-			throw fail(e);
-		}
-
-		return splice(text);
-	}
-
 	/** Resolves when every promise found has settled and been written */
 	function settled() {
 		return outstanding === 0 ? undefined : done;
@@ -361,7 +349,7 @@ function writer(value, reducers, options, async) {
 	}
 
 	/**
-	 * Walks a child that is not on one of the fast paths, with its key on the path
+	 * Walks a child, with its key on the path
 	 * @param {any} key
 	 * @param {any} child
 	 */
@@ -390,17 +378,7 @@ function writer(value, reducers, options, async) {
 				return holey(thing, out === thing ? thing.slice(0, i) : out, i);
 			}
 
-			/** @type {any} */
-			let replaced;
-
-			// this is `at` written out: calling it for every element is measurably
-			// slower, by up to a quarter on Bun
-			try {
-				replaced = w(child);
-			} catch (e) {
-				if (failing) trail.push(i);
-				throw e;
-			}
+			const replaced = at(i, child);
 
 			if (out !== thing) {
 				out.push(replaced);
@@ -764,7 +742,13 @@ function writer(value, reducers, options, async) {
 		let out = '';
 		let last = 0;
 
-		for (let i = text.indexOf('"$B-'); i !== -1; i = text.indexOf('"$B-', i + 1)) {
+		// the search is for `$B-` and not `"$B-`: a search stops at every place its
+		// first character is, and JSON is full of quotes
+		for (let found = text.indexOf('$B-'); found !== -1; found = text.indexOf('$B-', found + 1)) {
+			// where the quote that opens the string has to be
+			const i = found - 1;
+			if (text.charCodeAt(i) !== 34) continue;
+
 			const before = i === 0 ? 44 : text.charCodeAt(i - 1);
 			if (before !== 91 && before !== 44 && before !== 58) continue;
 
@@ -783,5 +767,5 @@ function writer(value, reducers, options, async) {
 		return out + text.slice(last);
 	}
 
-	return { write, only, settled, finish };
+	return { write, settled, finish };
 }
