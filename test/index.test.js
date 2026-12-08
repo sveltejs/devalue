@@ -2195,7 +2195,7 @@ describe('sparse arrays are not supported by default', () => {
 	])('rejects %#', ({ array }) => {
 		rejects(() => stringify(array));
 		rejects(() => uneval(array));
-		rejects(() => stringify(array, undefined, { references: false }));
+		rejects(() => stringify(array, undefined, { allowReferences: false }));
 		// custom operations take the slow path
 		rejects(() => stringify(array, undefined, { operations: {} }));
 	});
