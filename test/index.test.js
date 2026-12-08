@@ -120,31 +120,31 @@ const fixtures = {
 			name: 'Number: positive integer',
 			value: new Number(42),
 			js: 'Object(42)',
-			json: '["$:Object",42]'
+			json: '["$#Object",42]'
 		},
 		{
 			name: 'Number: negative integer',
 			value: new Number(-2),
 			js: 'Object(-2)',
-			json: '["$:Object",-2]'
+			json: '["$#Object",-2]'
 		},
 		{
 			name: 'Number: positive decimal',
 			value: new Number(0.1),
 			js: 'Object(.1)',
-			json: '["$:Object",0.1]'
+			json: '["$#Object",0.1]'
 		},
 		{
 			name: 'Number: negative decimal',
 			value: new Number(-0.1),
 			js: 'Object(-.1)',
-			json: '["$:Object",-0.1]'
+			json: '["$#Object",-0.1]'
 		},
 		{
 			name: 'Number: NaN',
 			value: new Number(NaN),
 			js: 'Object(NaN)',
-			json: '["$:Object","$N"]',
+			json: '["$#Object","$N"]',
 			validate: (value) => {
 				expect(value instanceof Number).toBeTruthy();
 				expect(Number.isNaN(value.valueOf())).toBeTruthy();
@@ -154,25 +154,25 @@ const fixtures = {
 			name: 'Number: +Infinity',
 			value: new Number(Infinity),
 			js: 'Object(Infinity)',
-			json: '["$:Object","$I"]'
+			json: '["$#Object","$I"]'
 		},
 		{
 			name: 'Number: -Infinity',
 			value: new Number(-Infinity),
 			js: 'Object(-Infinity)',
-			json: '["$:Object","$i"]'
+			json: '["$#Object","$i"]'
 		},
 		{
 			name: 'Number: zero',
 			value: new Number(0),
 			js: 'Object(0)',
-			json: '["$:Object",0]'
+			json: '["$#Object",0]'
 		},
 		{
 			name: 'Number: negative zero',
 			value: new Number(-0),
 			js: 'Object(-0)',
-			json: '["$:Object","$z"]',
+			json: '["$#Object","$z"]',
 			validate(value) {
 				expect(typeof value).toBe('object');
 				expect(Object.is(value.valueOf(), -0)).toBeTruthy();
@@ -182,19 +182,19 @@ const fixtures = {
 			name: 'String',
 			value: new String('woo!!!'),
 			js: 'Object("woo!!!")',
-			json: '["$:Object","woo!!!"]'
+			json: '["$#Object","woo!!!"]'
 		},
 		{
 			name: 'Boolean',
 			value: new Boolean(true),
 			js: 'Object(true)',
-			json: '["$:Object",true]'
+			json: '["$#Object",true]'
 		},
 		{
 			name: 'BigInt',
 			value: Object(1n),
 			js: 'Object(1n)',
-			json: '["$:Object","$n1"]'
+			json: '["$#Object","$n1"]'
 		}
 		// it's not possible to box undefined or null
 		// boxed symbols are not supported; see further tests
@@ -298,21 +298,21 @@ const fixtures = {
 			name: 'Set',
 			value: new Set([1, 2, 3]),
 			js: 'new Set([1,2,3])',
-			json: '["$:Set",[1,2,3]]',
+			json: '["$#Set",[1,2,3]]',
 			validate: (value) => expect([...value]).toEqual([1, 2, 3])
 		},
 		{
 			name: 'Map',
 			value: new Map([['a', 'b']]),
 			js: 'new Map([["a","b"]])',
-			json: '["$:Map",["a","b"]]',
+			json: '["$#Map",["a","b"]]',
 			validate: (value) => expect([...value]).toEqual([['a', 'b']])
 		},
 		{
 			name: 'Uint8Array',
 			value: new Uint8Array([1, 2, 3]),
 			js: 'new Uint8Array([1,2,3])',
-			json: '["$:Uint8Array","$BAQID"]'
+			json: '["$#Uint8Array","$BAQID"]'
 		},
 		{
 			// `Buffer.alloc` does not allocate from Node's shared pool, so the buffer
@@ -320,14 +320,14 @@ const fixtures = {
 			name: 'Node Buffer',
 			value: Buffer.alloc(4, 65),
 			js: 'new Uint8Array([65,65,65,65])',
-			json: '["$:Uint8Array","$BQUFBQQ=="]',
+			json: '["$#Uint8Array","$BQUFBQQ=="]',
 			validate: (value) => expect(value).toEqual(new Uint8Array([65, 65, 65, 65]))
 		},
 		{
 			name: 'Float64Array with negative zero',
 			value: new Float64Array([-0, 1.5]),
 			js: 'new Float64Array([-0,1.5])',
-			json: '["$:Float64Array","$BAAAAAAAAAIAAAAAAAAD4Pw=="]',
+			json: '["$#Float64Array","$BAAAAAAAAAIAAAAAAAAD4Pw=="]',
 			validate: (value) => {
 				expect(Object.is(value[0], -0)).toBeTruthy();
 				expect(value[1]).toEqual(1.5);
@@ -337,13 +337,13 @@ const fixtures = {
 			name: 'BigInt64Array',
 			value: new BigInt64Array([1n, -2n, 3n]),
 			js: 'new BigInt64Array([1n,-2n,3n])',
-			json: '["$:BigInt64Array","$BAQAAAAAAAAD+/////////wMAAAAAAAAA"]'
+			json: '["$#BigInt64Array","$BAQAAAAAAAAD+/////////wMAAAAAAAAA"]'
 		},
 		{
 			name: 'BigUint64Array',
 			value: new BigUint64Array([1n, 2n, 3n]),
 			js: 'new BigUint64Array([1n,2n,3n])',
-			json: '["$:BigUint64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"]'
+			json: '["$#BigUint64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"]'
 		},
 		{
 			name: 'ArrayBuffer',
@@ -355,13 +355,13 @@ const fixtures = {
 			name: 'DataView',
 			value: new DataView(new Uint8Array([1, 2, 3]).buffer),
 			js: 'new DataView(new Uint8Array([1,2,3]).buffer)',
-			json: '["$:DataView","$BAQID"]'
+			json: '["$#DataView","$BAQID"]'
 		},
 		{
 			name: 'DataView subview',
 			value: new DataView(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).buffer, 2, 4),
 			js: 'new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,2,4)',
-			json: '["$:DataView",["$BAAECAwQFBgcICQ==",2,4]]',
+			json: '["$#DataView",["$BAAECAwQFBgcICQ==",2,4]]',
 			validate: (value) => {
 				expect(value.byteOffset).toBe(2);
 				expect(value.byteLength).toBe(4);
@@ -384,7 +384,7 @@ const fixtures = {
 			name: 'Sliced typed array',
 			value: new Uint16Array([10, 20, 30, 40]).subarray(1, 3),
 			js: 'new Uint16Array([10,20,30,40]).subarray(1,3)',
-			json: '["$:Uint16Array",["$BCgAUAB4AKAA=",2,2]]',
+			json: '["$#Uint16Array",["$BCgAUAB4AKAA=",2,2]]',
 			validate: (value) => {
 				expect(value.byteOffset).toBe(2);
 				expect(value.length).toBe(2);
@@ -538,7 +538,7 @@ const fixtures = {
 				name: 'Map (cyclical)',
 				value: map,
 				js: '(function(){let a=new Map;a.set("self",a);return a}())',
-				json: '["$:Map",["self","$R0"]]',
+				json: '["$#Map",["self","$R0"]]',
 				validate: (value) => {
 					expect(value.get('self')).toBe(value);
 				}
@@ -552,7 +552,7 @@ const fixtures = {
 				name: 'Set (cyclical)',
 				value: set,
 				js: '(function(){let a=new Set;a.add(a).add(42);return a}())',
-				json: '["$:Set",["$R0",42]]',
+				json: '["$#Set",["$R0",42]]',
 				validate: (value) => {
 					expect(value.size).toBe(2);
 					expect(value.has(42)).toBeTruthy();
@@ -594,7 +594,7 @@ const fixtures = {
 				name: 'Object with null prototype (cyclical)',
 				value: obj,
 				js: '(function(){let a=Object.create(null);a.self=a;return a}())',
-				json: '["$:null",{"self":"$R0"}]',
+				json: '["$#null",{"self":"$R0"}]',
 				validate: (value) => {
 					expect(Object.getPrototypeOf(value)).toBe(null);
 					expect(value.self).toBe(value);
@@ -658,7 +658,7 @@ const fixtures = {
 			name: 'Number (repetition)',
 			value: ((number) => [number, number])(Object(42)),
 			js: '(function(){let a=Object(42);return [a,a]}())',
-			json: '[["$:Object",42],"$R1"]',
+			json: '[["$#Object",42],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -666,7 +666,7 @@ const fixtures = {
 			name: 'BigInt (repetition)',
 			value: ((bigint) => [bigint, bigint])(Object(1n)),
 			js: '(function(){let a=Object(1n);return [a,a]}())',
-			json: '[["$:Object","$n1"],"$R1"]',
+			json: '[["$#Object","$n1"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -674,7 +674,7 @@ const fixtures = {
 			name: 'Number: NaN (repetition)',
 			value: ((nan) => [nan, nan])(Object(NaN)),
 			js: '(function(){let a=Object(NaN);return [a,a]}())',
-			json: '[["$:Object","$N"],"$R1"]',
+			json: '[["$#Object","$N"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -690,7 +690,7 @@ const fixtures = {
 			name: 'empty Map (repetition)',
 			value: ((map) => [map, map])(new Map()),
 			js: '(function(){let a=new Map;return [a,a]}())',
-			json: '[["$:Map",[]],"$R1"]',
+			json: '[["$#Map",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -701,7 +701,7 @@ const fixtures = {
 			name: 'empty Set (repetition)',
 			value: ((set) => [set, set])(new Set()),
 			js: '(function(){let a=new Set;return [a,a]}())',
-			json: '[["$:Set",[]],"$R1"]',
+			json: '[["$#Set",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -737,7 +737,7 @@ const fixtures = {
 				return [uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer;return [new Uint8Array(a),new Uint16Array(a)]}())',
-			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],["$:Uint16Array","$R2"]]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],["$#Uint16Array","$R2"]]',
 			validate: ([uint8, uint16]) => expect(uint8.buffer).toBe(uint16.buffer)
 		},
 
@@ -748,7 +748,7 @@ const fixtures = {
 				return [uint8, uint8];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]);return [a,a]}())',
-			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1"]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...a]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -763,7 +763,7 @@ const fixtures = {
 				return [uint8, uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new Uint8Array(a);return [b,b,new Uint16Array(a)]}())',
-			json: '[["$:Uint8Array","$BAAECAwQFBgcICQ=="],"$R1",["$:Uint16Array","$R2"]]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],"$R1",["$#Uint16Array","$R2"]]',
 			validate: ([uint8_a, uint8_b, uint16]) => {
 				expect(uint8_a).toBe(uint8_b);
 				expect(uint8_a.buffer).toBe(uint16.buffer);
@@ -779,7 +779,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer);return [a,a]}())',
-			json: '[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1"]',
+			json: '[["$#DataView","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...new Uint8Array(a.buffer)]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -794,7 +794,7 @@ const fixtures = {
 				return [dv, dv, uint8.buffer];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new DataView(a);return [b,b,a]}())',
-			json: '[["$:DataView","$BAAECAwQFBgcICQ=="],"$R1","$R2"]',
+			json: '[["$#DataView","$BAAECAwQFBgcICQ=="],"$R1","$R2"]',
 			validate: ([view_a, view_b, buffer]) => {
 				expect(view_a).toBe(view_b);
 				expect(view_a.buffer).toBe(buffer);
@@ -810,7 +810,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,2,4);return [a,a]}())',
-			json: '[["$:DataView",["$BAAECAwQFBgcICQ==",2,4]],"$R1"]',
+			json: '[["$#DataView",["$BAAECAwQFBgcICQ==",2,4]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.byteOffset).toBe(2);
@@ -823,7 +823,7 @@ const fixtures = {
 			name: 'BigInt64Array (repetition)',
 			value: ((array) => [array, array])(new BigInt64Array([1n, 2n, 3n])),
 			js: '(function(){let a=new BigInt64Array([1n,2n,3n]);return [a,a]}())',
-			json: '[["$:BigInt64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"],"$R1"]',
+			json: '[["$#BigInt64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -845,7 +845,7 @@ const fixtures = {
 				return [shared, new Map([[shared, 'v']])];
 			})(),
 			js: '(function(){let a={};a.id=1;return [a,new Map([[a,"v"]])]}())',
-			json: '[{"id":1},["$:Map",["$R1","v"]]]',
+			json: '[{"id":1},["$#Map",["$R1","v"]]]',
 			validate: ([obj, map]) => expect([...map.keys()][0]).toBe(obj)
 		},
 
@@ -880,7 +880,7 @@ const fixtures = {
 				]);
 			})(),
 			js: '(function(){let a={},b={},c={};a.id=3;b.id=2;c.id=1;return new Map([[c,new Map([[b,1],[a,1]])],[b,new Map([[c,1],[a,1]])],[a,new Map([[c,1],[b,1]])]])}())',
-			json: '["$:Map",[{"id":1},["$:Map",[{"id":2},1,{"id":3},1]],"$R3",["$:Map",["$R1",1,"$R4",1]],"$R4",["$:Map",["$R1",1,"$R3",1]]]]',
+			json: '["$#Map",[{"id":1},["$#Map",[{"id":2},1,{"id":3},1]],"$R3",["$#Map",["$R1",1,"$R4",1]],"$R4",["$#Map",["$R1",1,"$R3",1]]]]',
 			validate: (map) => {
 				const [node1, node2, node3] = map.keys();
 				const from1 = [...map.get(node1).keys()];
@@ -938,7 +938,7 @@ const fixtures = {
 			name: 'Object without prototype',
 			value: Object.create(null),
 			js: '{__proto__:null}',
-			json: '["$:null",{}]',
+			json: '["$#null",{}]',
 			validate: (value) => {
 				expect(Object.getPrototypeOf(value)).toEqual(null);
 				expect(Object.keys(value).length).toEqual(0);
@@ -1750,65 +1750,65 @@ describe.each(Object.entries(fixtures))('unflatten: %s', (_name, tests) => {
 const invalid = [
 	{
 		name: 'typed array with non-ArrayBuffer input',
-		json: '["$:Int8Array",{"length":2}]',
+		json: '["$#Int8Array",{"length":2}]',
 		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
 		error: TypeError
 	},
 	{
 		name: 'typed array with a length instead of a buffer',
-		json: '["$:Uint8Array",1000000000]',
+		json: '["$#Uint8Array",1000000000]',
 		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
 		error: TypeError
 	},
 	{
 		name: 'typed array with out-of-bounds buffer reference',
-		json: '["$:Uint8Array","$R9",0,1]',
+		json: '["$#Uint8Array","$R9",0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with negative buffer reference',
-		json: '["$:Uint8Array","$R-1",0,1]',
+		json: '["$#Uint8Array","$R-1",0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with null buffer',
-		json: '["$:Uint8Array",null,0,1]',
+		json: '["$#Uint8Array",null,0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with a reference to a non-buffer',
-		json: '[{},["$:Uint8Array","$R1",0,1]]',
+		json: '[{},["$#Uint8Array","$R1",0,1]]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with a string that is not a buffer',
-		json: '["$:Uint8Array","AQID"]',
+		json: '["$#Uint8Array","AQID"]',
 		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
 		error: TypeError
 	},
 	{
 		name: 'typed array with too many arguments',
-		json: '["$:Uint8Array",["$BAQID",0,1,2]]',
+		json: '["$#Uint8Array",["$BAQID",0,1,2]]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'DataView with out-of-bounds buffer reference',
-		json: '["$:DataView",["$R4",0,1]]',
+		json: '["$#DataView",["$R4",0,1]]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'boxed primitive with out-of-bounds reference',
-		json: '["$:Object","$R9"]',
+		json: '["$#Object","$R9"]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'boxed hole',
-		json: '["$:Object","$h"]',
+		json: '["$#Object","$h"]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'boxed primitive with too many arguments',
-		json: '["$:Object",1,2]',
+		json: '["$#Object",1,2]',
 		message: 'Invalid input'
 	},
 	{
@@ -1823,7 +1823,7 @@ const invalid = [
 	},
 	{
 		name: 'hole in a Set',
-		json: '["$:Set",["$h"]]',
+		json: '["$#Set",["$h"]]',
 		message: 'Invalid input'
 	},
 	{
@@ -1893,63 +1893,63 @@ const invalid = [
 	},
 	{
 		name: 'prototype pollution via null-prototype object',
-		json: '["$:null",{"__proto__":1}]',
+		json: '["$#null",{"__proto__":1}]',
 		message: 'Cannot parse an object with a `__proto__` property'
 	},
 	{
 		name: 'nested prototype pollution via null-prototype object',
-		json: '{"data":["$:null",{"__proto__":{"polluted":true}}]}',
+		json: '{"data":["$#null",{"__proto__":{"polluted":true}}]}',
 		message: 'Cannot parse an object with a `__proto__` property'
 	},
 	{
 		name: 'prototype pollution via Object wrapper',
-		json: '["$:Object",{"__proto__":{}}]',
+		json: '["$#Object",{"__proto__":{}}]',
 		message: 'Cannot parse an object with a `__proto__` property'
 	},
 	{
 		name: 'nested prototype pollution via Object wrapper',
-		json: '{"wrapped":["$:Object",{"__proto__":{}}]}',
+		json: '{"wrapped":["$#Object",{"__proto__":{}}]}',
 		message: 'Cannot parse an object with a `__proto__` property'
 	},
 	{
 		name: 'Map with its entries after the tag',
-		json: '["$:Map","a",1]',
+		json: '["$#Map","a",1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'Map with a payload that is not an array',
-		json: '["$:Map",{"a":1}]',
+		json: '["$#Map",{"a":1}]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'Set with its members after the tag',
-		json: '["$:Set","a","b"]',
+		json: '["$#Set","a","b"]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'Set with a payload that is not an array',
-		json: '["$:Set","a"]',
+		json: '["$#Set","a"]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with its bounds after the buffer',
-		json: '["$:Uint8Array","$BAQID",0,1]',
+		json: '["$#Uint8Array","$BAQID",0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with too few bounds',
-		json: '["$:Uint8Array",["$BAQID",0]]',
+		json: '["$#Uint8Array",["$BAQID",0]]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with bounds but no buffer',
-		json: '["$:Uint8Array",[{"length":3},0,1]]',
+		json: '["$#Uint8Array",[{"length":3},0,1]]',
 		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
 		error: TypeError
 	},
 	{
 		name: 'Map with a missing value',
-		json: '["$:Map",[1]]',
+		json: '["$#Map",[1]]',
 		message: 'Invalid input'
 	},
 	{
@@ -1964,7 +1964,7 @@ const invalid = [
 	},
 	{
 		name: 'TypedArray self-reference',
-		json: '["$:Uint8Array","$R0"]',
+		json: '["$#Uint8Array","$R0"]',
 		message: 'Invalid circular reference'
 	},
 	{
@@ -2001,12 +2001,12 @@ const invalid = [
 	},
 	{
 		name: 'boxed primitive that contains itself',
-		json: '["$:Object","$R0"]',
+		json: '["$#Object","$R0"]',
 		message: 'Invalid circular reference'
 	},
 	{
 		name: 'part of a buffer that is the view itself',
-		json: '["$:Uint8Array",["$R0",0,1]]',
+		json: '["$#Uint8Array",["$R0",0,1]]',
 		message: 'Invalid circular reference'
 	},
 	{
@@ -2038,19 +2038,19 @@ describe.each([{ tag: 'Object' }, { tag: 'Uint8Array' }, { tag: 'DataView' }])(
 			test.each([parse, unflatten].map((fn) => ({ fn })))(
 				'$fn.name rejects a child that is an object',
 				({ fn }) => {
-					const input = ['$:' + tag, { toString: null }];
+					const input = ['$#' + tag, { toString: null }];
 					assert.throws(() => fn(fn === parse ? JSON.stringify(input) : input), TypeError);
 				}
 			);
 
 			test('unflatten rejects a reference to a value of the wrong type', () => {
-				const input = [{}, ['$:' + tag, '$R1']];
+				const input = [{}, ['$#' + tag, '$R1']];
 				assert.throws(() => unflatten(input), TypeError);
 			});
 		}
 
 		test('unflatten rejects a child that is not an own property', () => {
-			const array = ['$:' + tag];
+			const array = ['$#' + tag];
 			Object.setPrototypeOf(
 				array,
 				Object.assign(Object.create(Array.prototype), { 1: tag === 'Object' ? 42 : '$BAQID' })
@@ -2133,7 +2133,7 @@ test('unflatten can be given the same input twice', () => {
 test.each(['[1]', '"x"', '0', 'true', 'null'])(
 	'rejects a null-prototype object that is %s',
 	(raw) => {
-		const json = `["$:null",${raw}]`;
+		const json = `["$#null",${raw}]`;
 
 		assert.throws(() => parse(json), { name: 'Error', message: 'Invalid input' });
 		assert.throws(() => unflatten(JSON.parse(json)), { name: 'Error', message: 'Invalid input' });
@@ -2141,7 +2141,7 @@ test.each(['[1]', '"x"', '0', 'true', 'null'])(
 );
 
 test('rejects __proto__ keys in nested null-prototype objects', () => {
-	const json = '{"data":["$:null",{"a":["$:null",{"__proto__":{"isAdmin":true}}]}]}';
+	const json = '{"data":["$#null",{"a":["$#null",{"__proto__":{"isAdmin":true}}]}]}';
 	const message = 'Cannot parse an object with a `__proto__` property';
 
 	assert.throws(
@@ -2524,7 +2524,7 @@ test('valid sparse array parses correctly', () => {
 });
 
 test('errors on out-of-bounds references', () => {
-	expect(() => parse('["$:Set",["$R7"]]')).toThrow('Invalid input');
+	expect(() => parse('["$#Set",["$R7"]]')).toThrow('Invalid input');
 });
 
 // Regression test for a DoS vulnerability in sparse array parsing.
@@ -3014,7 +3014,7 @@ describe('symbol keys', () => {
 		const value = { a: 1, [Symbol('key')]: 2, nested: { [Symbol()]: () => {} } };
 		expect(stringify(value)).toBe('{"a":1,"nested":{}}');
 		expect(stringify(Object.assign(Object.create(null), { a: 1, [Symbol()]: 2 }))).toBe(
-			'["$:null",{"a":1}]'
+			'["$#null",{"a":1}]'
 		);
 	});
 });

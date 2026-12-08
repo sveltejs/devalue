@@ -10,7 +10,7 @@ Every example below was produced by running this repository's `stringify` or `st
 
 - **Output**: the whole JSON text that `stringify` returns.
 - **Marker**: a special string or array that starts with `$`, such as `"$u"` for `undefined`.
-- **Tagged array**: a two-element array `["$:Name", payload]` that stands for a value of type `Name`, such as a `Map` or one of your own classes.
+- **Tagged array**: a two-element array that stands for a value of type `Name`. Built-in types such as `Map` are written `["$#Name", payload]`, and your own classes are written `["$:Name", payload]`.
 - **Payload**: the second element of a tagged array. It holds what the value is made of. For a custom type, this is what your reducer returned.
 - **Root**: a top-level value being written. Usually there is only one, the value you passed in. With promises, what each promise resolved to is a root of its own.
 - **Numbered value**: a value that the reader gives a number to, so that it can be pointed at later. Numbers count from 0, through the whole output.
@@ -29,7 +29,7 @@ Anything JSON cannot express is written as a marker: a string that starts with `
 
 ```js
 stringify([undefined, new Date(0), new Map([['a', 1]])]);
-// ["$u","$D0",["$:Map",["a",1]]]
+// ["$u","$D0",["$#Map",["a",1]]]
 ```
 
 Strings that really start with `$` get an extra `$` in front, so a reader never confuses them with markers. The reader removes it again.
@@ -122,17 +122,22 @@ A Temporal value is `$T`, then one digit that says which Temporal type it is, th
 
 ## Tagged values
 
-Values that are made of other values, such as a `Map`, are written as a tagged array: the tag `"$:Name"` followed by exactly one payload. The payload is written by the same rules as everything else, so it can hold markers, references and other tagged values.
+Values that are made of other values, such as a `Map`, are written as a tagged array: a tag followed by exactly one payload. The payload is written by the same rules as everything else, so it can hold markers, references and other tagged values.
+
+The tag says which kind of type it is:
+
+- `"$#Name"` is a built-in type. The reader knows each of these names, and rejects any other.
+- `"$:Name"` is a custom type, one you add with a reducer and a reviver. See [Custom types](#custom-types).
 
 The built-in tags are:
 
 | Tag             | Payload                                                            |
 | --------------- | ------------------------------------------------------------------ |
-| `$:Map`         | an array `[key, value, key, value, ...]`                           |
-| `$:Set`         | an array `[value, ...]`                                            |
-| `$:Object`      | a primitive, for a boxed primitive such as `Object('hi')`          |
-| `$:null`        | an object, for an object with a `null` prototype                   |
-| `$:Uint8Array`… | the buffer, or `[buffer, byteOffset, length]` for part of a buffer |
+| `$#Map`         | an array `[key, value, key, value, ...]`                           |
+| `$#Set`         | an array `[value, ...]`                                            |
+| `$#Object`      | a primitive, for a boxed primitive such as `Object('hi')`          |
+| `$#null`        | an object, for an object with a `null` prototype                   |
+| `$#Uint8Array`… | the buffer, or `[buffer, byteOffset, length]` for part of a buffer |
 
 ```js
 stringify(
@@ -140,19 +145,19 @@ stringify(
 		['a', 1],
 		[2, 'b']
 	])
-); // ["$:Map",["a",1,2,"b"]]
-stringify(new Map()); // ["$:Map",[]]
-stringify(new Set(['x', 'y'])); // ["$:Set",["x","y"]]
-stringify(Object.assign(Object.create(null), { a: 1 })); // ["$:null",{"a":1}]
+); // ["$#Map",["a",1,2,"b"]]
+stringify(new Map()); // ["$#Map",[]]
+stringify(new Set(['x', 'y'])); // ["$#Set",["x","y"]]
+stringify(Object.assign(Object.create(null), { a: 1 })); // ["$#null",{"a":1}]
 ```
 
 ### Boxed primitives
 
-`$:Object` holds a boxed number, string, boolean or BigInt, and its payload is that primitive. The reader passes the payload to `Object()` without checking it, so a writer should only write primitives there.
+`$#Object` holds a boxed number, string, boolean or BigInt, and its payload is that primitive. The reader passes the payload to `Object()` without checking it, so a writer should only write primitives there.
 
 ```js
 stringify([Object('hi'), Object(1), Object(false), Object(5n)]);
-// [["$:Object","hi"],["$:Object",1],["$:Object",false],["$:Object","$n5"]]
+// [["$#Object","hi"],["$#Object",1],["$#Object",false],["$#Object","$n5"]]
 ```
 
 ### Typed arrays and DataView
@@ -164,28 +169,28 @@ The whole underlying buffer is always written, even when the view only covers pa
 ```js
 const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
 
-stringify(new Uint8Array(buffer)); // ["$:Uint8Array","$BAQIDBA=="]
+stringify(new Uint8Array(buffer)); // ["$#Uint8Array","$BAQIDBA=="]
 ```
 
 When it covers only part, the payload is `[buffer, byteOffset, length]`. `length` counts elements, except for a DataView, where it counts bytes:
 
 ```js
-stringify(new Uint8Array(buffer, 1, 2)); // ["$:Uint8Array",["$BAQIDBA==",1,2]]
-stringify(new DataView(buffer, 1, 2)); // ["$:DataView",["$BAQIDBA==",1,2]]
+stringify(new Uint8Array(buffer, 1, 2)); // ["$#Uint8Array",["$BAQIDBA==",1,2]]
+stringify(new DataView(buffer, 1, 2)); // ["$#DataView",["$BAQIDBA==",1,2]]
 stringify(new Float64Array(new ArrayBuffer(32), 8, 2));
-// ["$:Float64Array",["$BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",8,2]]
+// ["$#Float64Array",["$BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",8,2]]
 ```
 
 The buffer is either a `$B` marker or a reference to an earlier ArrayBuffer. This is how two views share one buffer:
 
 ```js
 stringify([new Uint8Array(buffer), new Uint16Array(buffer)]);
-// [["$:Uint8Array","$BAQIDBA=="],["$:Uint16Array","$R2"]]
+// [["$#Uint8Array","$BAQIDBA=="],["$#Uint16Array","$R2"]]
 ```
 
 ### Custom types
 
-Custom types are what tagged arrays are for. On the writing side you pass reducers to `stringify`. Each reducer is named after a type and returns something truthy for the values it handles. The value is then written as `["$:Name", whatever the reducer returned]`. Reducers are tried in order, before any built-in handling, and the first truthy result wins. They are only tried on objects and functions: strings, numbers, booleans, BigInts, `null` and `undefined` are always written as themselves.
+Custom types are tagged arrays with the `$:` prefix. On the writing side you pass reducers to `stringify`. Each reducer is named after a type and returns something truthy for the values it handles. The value is then written as `["$:Name", whatever the reducer returned]`. Reducers are tried in order, before any built-in handling, and the first truthy result wins. They are only tried on objects and functions: strings, numbers, booleans, BigInts, `null` and `undefined` are always written as themselves.
 
 ```js
 class Vector {
@@ -202,7 +207,7 @@ parse('["$:Vector",[30,40]]', { Vector: ([x, y]) => new Vector(x, y) });
 // Vector { x: 30, y: 40 }
 ```
 
-On the reading side, `parse` needs a reviver with the same name, which is given the payload after it has been read. A tag with no reviver and no built-in meaning is an error (`Unknown type Name`).
+On the reading side, `parse` needs a reviver with the same name, which is given the payload after it has been read. A `$:` tag with no reviver is an error (`Unknown type Name`).
 
 A reviver is called once, with the whole payload. That means a custom value's payload can't refer back to the custom value itself, because the value doesn't exist until the reviver returns: the reader throws `Invalid circular reference`. A type whose values can contain themselves needs a two-stage reviver instead. `create` makes the value before its payload is read, so a reference to it from inside the payload is that value, and `fill` is given the value and the whole payload:
 
@@ -234,11 +239,18 @@ parse('["$:Node",{"name":"a","next":"$R0"}]', {
 
 In a cycle through several custom types, only the ones that are referred to before their payload is complete need to be two-stage.
 
-### Names used by built-in types
+### Custom types with the same name as a built-in type
 
-A custom type can't be named `Map`, `Set`, `Object`, `null`, `DataView` or after a typed array such as `Uint8Array`, because its values would be written as the tag of that built-in type. Passing a reducer or reviver with one of these names throws `Cannot use a reducer named Map, which is a built-in type` (or `reviver`). Built-in types are always read as themselves.
+Built-in types and custom types use different prefixes, so they never get mixed up, and a custom type can have any name, including `Map`, `Date` or `Uint8Array`. Its values are written with `$:` and real Maps with `$#`:
 
-Other names are fine. A built-in type written as a marker, such as a Date (`"$D…"`) or a URL (`"$U…"`), never reaches a reviver, so a custom type named `Date` is written as `["$:Date", payload]` and kept apart from real dates.
+```js
+class Custom {}
+
+stringify([new Custom(), new Map([[1, 2]])], { Map: (v) => v instanceof Custom && 1 });
+// [["$:Map",1],["$#Map",[1,2]]]
+```
+
+A reviver is only ever given values of its own custom type. A reviver named `Map` gets the payload of `["$:Map", ...]`, and a real Map is still read as a Map.
 
 ## Holes and sparse arrays
 
@@ -304,7 +316,7 @@ These get a number:
 - Every string at least 32 characters long (`MIN_SHARED_STRING`, counted in UTF-16 code units, as JavaScript's `length` counts them). The first time such a string appears it is written out. After that it is a reference.
 - A custom type's payload, if it is an object, an array or a long string. It is numbered like any other value, right after the custom value it belongs to. A reducer can return a value that is also used elsewhere, so the payload may be the target of a reference.
 
-A tagged array takes one number, for the value it stands for. A built-in type's payload is made fresh by the writer, so nothing else can ever point at it, and it doesn't take a number: not the array inside `["$:Map", [...]]` or `["$:Set", [...]]`, not the object inside `["$:null", {...}]`, and not the `[buffer, byteOffset, length]` array of a view of part of a buffer. What is inside that payload is numbered as usual: the objects among a Map's keys and values, the properties of a null-prototype object, a typed array's ArrayBuffer, or a long string in a box.
+A tagged array takes one number, for the value it stands for. A built-in type's payload is made fresh by the writer, so nothing else can ever point at it, and it doesn't take a number: not the array inside `["$#Map", [...]]` or `["$#Set", [...]]`, not the object inside `["$#null", {...}]`, and not the `[buffer, byteOffset, length]` array of a view of part of a buffer. What is inside that payload is numbered as usual: the objects among a Map's keys and values, the properties of a null-prototype object, a typed array's ArrayBuffer, or a long string in a box.
 
 These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts and promises (`$P`).
 
@@ -350,7 +362,7 @@ A Map takes one number, and its entries array doesn't. 0 is the outer array, 1 i
 const shared = { a: 1 };
 const map = new Map([['k', shared]]);
 stringify([map, shared, map]);
-// [["$:Map",["k",{"a":1}]],"$R2","$R1"]
+// [["$#Map",["k",{"a":1}]],"$R2","$R1"]
 ```
 
 A Set works the same way. 1 is the Set and 2 is `shared`:
@@ -358,15 +370,15 @@ A Set works the same way. 1 is the Set and 2 is `shared`:
 ```js
 const set = new Set([shared]);
 stringify([set, shared, set]);
-// [["$:Set",[{"a":1}]],"$R2","$R1"]
+// [["$#Set",[{"a":1}]],"$R2","$R1"]
 ```
 
-A null-prototype object takes one number, and the object after its tag doesn't. 1 is the `$:null` value and 2 is `shared`, which is one of its properties:
+A null-prototype object takes one number, and the object after its tag doesn't. 1 is the `$#null` value and 2 is `shared`, which is one of its properties:
 
 ```js
 const bare = Object.assign(Object.create(null), { inner: shared });
 stringify([bare, shared, bare]);
-// [["$:null",{"inner":{"a":1}}],"$R2","$R1"]
+// [["$#null",{"inner":{"a":1}}],"$R2","$R1"]
 ```
 
 A custom value and its payload both take a number. 1 is the Vector, 2 is its payload `[1,2]` and 3 is `shared`:
@@ -396,7 +408,7 @@ A view of part of a buffer. 1 is the first view and 2 is the buffer. The `[buffe
 ```js
 const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
 stringify([new Uint8Array(buffer, 1, 2), new Uint8Array(buffer, 1, 2)]);
-// [["$:Uint8Array",["$BAQIDBA==",1,2]],["$:Uint8Array",["$R2",1,2]]]
+// [["$#Uint8Array",["$BAQIDBA==",1,2]],["$#Uint8Array",["$R2",1,2]]]
 ```
 
 A box comes before the primitive inside it. 1 is the box and 2 is the long string:
@@ -404,7 +416,7 @@ A box comes before the primitive inside it. 1 is the box and 2 is the long strin
 ```js
 const long = 'x'.repeat(32);
 stringify([Object(long), long]);
-// [["$:Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]
+// [["$#Object","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],"$R2"]
 ```
 
 ### How a reference is written
@@ -415,7 +427,7 @@ If a custom value's payload refers back to the custom value itself, the reader t
 
 ### Writing without references
 
-With `{ allowReferences: false }`, `stringify` never writes `$R`. A shared value is written out in full each time it appears, and a circular value throws `Cannot stringify a circular reference when allowReferences is false`.
+With `{ allowReferences: false }`, `stringify` never writes `$R`. A shared value is written out in full each time it appears, and a circular value throws ``Cannot stringify a circular reference when `allowReferences` is `false` ``.
 
 ```js
 const shared = { a: 1 };
@@ -423,7 +435,7 @@ stringify([shared, shared], undefined, { allowReferences: false });
 // [{"a":1},{"a":1}]
 ```
 
-`parse` with `{ allowReferences: false }` numbers nothing. It rejects the first `$R` it meets, whatever its number, and the same `$P` appearing twice, with `Cannot parse a repeated reference when allowReferences is false`. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
+`parse` with `{ allowReferences: false }` numbers nothing. It rejects the first `$R` it meets, whatever its number, and the same `$P` appearing twice, with ``Cannot parse a repeated reference when `allowReferences` is `false` ``. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
 
 ## Promises
 
@@ -540,7 +552,7 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 ### Markers in the wrong place
 
-- `"$h"` anywhere except directly inside an ordinary array: `"$h"`, `{"a":"$h"}`, `["$:Set",["$h"]]`.
+- `"$h"` anywhere except directly inside an ordinary array: `"$h"`, `{"a":"$h"}`, `["$#Set",["$h"]]`.
 - `$A` anywhere except the very top: `[["$A",1]]`.
 - `$P` when there is no `$A`: `"$P1"`, `["$P1"]`.
 
@@ -549,23 +561,24 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 - A reference forward, or to a number that does not exist: `["$R1",{}]`, `[{},"$R4294967296"]`. A reference from the main root to a value in a result is a forward one, since results come later: `["$A",{"a":"$R3","p":"$P1"},1,[{}]]`.
 - A number that is not plain digits: `"$R01"`, `"$R1.5"`, `"$R-1"`, `"$R 1"`, `"$R1e0"`, `"$R"`.
 - A custom value that refers to itself before its payload exists: `["$:Custom","$R0"]` throws `Invalid circular reference`.
-- A boxed primitive or typed array that refers to itself from inside its payload, such as `["$:Object","$R0"]` or `["$:Uint8Array","$R0"]`, throws `Invalid circular reference` too.
+- A boxed primitive or typed array that refers to itself from inside its payload, such as `["$#Object","$R0"]` or `["$#Uint8Array","$R0"]`, throws `Invalid circular reference` too.
 
 ### Tagged arrays with the wrong shape
 
-- More or fewer than one payload: `["$:Map","a",1]`, `["$:Set","a","b"]`, `["$:Object",1,2]`, `["$:Custom",1,2]`.
-- A Map payload that is not an array, or has a key with no value: `["$:Map",{"a":1}]`, `["$:Map",[1]]`.
-- A Set payload that is not an array: `["$:Set","a"]`.
-- A `$:null` payload that is not a plain object.
-- An unknown tag with no reviver: `["$:Nope",1]` throws `Unknown type Nope`.
+- More or fewer than one payload: `["$#Map","a",1]`, `["$#Set","a","b"]`, `["$#Object",1,2]`, `["$:Custom",1,2]`.
+- A Map payload that is not an array, or has a key with no value: `["$#Map",{"a":1}]`, `["$#Map",[1]]`.
+- A Set payload that is not an array: `["$#Set","a"]`.
+- A `$#null` payload that is not a plain object.
+- An unknown built-in tag: `["$#Nope",1]`.
+- A custom tag with no reviver: `["$:Nope",1]` throws `Unknown type Nope`.
 
 ### Checks that keep the reader safe
 
-- **Typed arrays only accept a real buffer.** Without this check, `["$:Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$:Uint8Array",1000000000]`, `["$:Uint8Array",{"length":2}]`, `["$:Uint8Array","AQID"]`, a reference to a non-buffer `[{},["$:Uint8Array","$R1"]]` and a reference to itself `["$:Uint8Array","$R0"]`. The reader rejects bounds after the tag, `["$:Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$:Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
-- **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$:null` too, throws `Cannot parse an object with a __proto__ property`. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
+- **Typed arrays only accept a real buffer.** Without this check, `["$#Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$#Uint8Array",1000000000]`, `["$#Uint8Array",{"length":2}]`, `["$#Uint8Array","AQID"]`, a reference to a non-buffer `[{},["$#Uint8Array","$R1"]]` and a reference to itself `["$#Uint8Array","$R0"]`. The reader rejects bounds after the tag, `["$#Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$#Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
+- **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$#null` too, throws ``Cannot parse an object with a `__proto__` property``. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
 - **Sparse arrays only hold elements, and their length costs nothing.** The length has to be a valid array length and every index a valid array index, so nothing else, such as `__proto__`, can be set: `["$S",-3]`, `["$S",1.5]`, `["$S",5,-1,1]`, `["$S",1,"__proto__",{}]`. The length comes from the input instead of being limited by its size, so the reader builds the array without allocating memory in proportion to the length.
 - **Promise ids are whole numbers of at least 1.** Promises are numbered from 1, so there is no promise 0 for a result to belong to. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
-- **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]`.
+- **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$#Object","$P2"],2,["$#Object","$P1"]]`.
 - **`$A` has the right shape.** It needs a root plus whole `id, result` pairs: `["$A"]`, `["$A","$P1",1]` and `["$A","$P1",1,5,2]` are rejected.
 
 ### Markers that are read loosely
@@ -606,7 +619,7 @@ await stringifyAsync(team, { Point: (v) => v instanceof Point && [v.x, v.y] });
 The output, all on one line:
 
 ```text
-["$A",{"lead":{"name":"Ada","team":"$R0"},"joined":"$D1700000000000","roles":["$:Map",["$R1","admin"]],"home":["$:Point",[3,4]],"stats":"$P1"},1,{"lead":"$R1","score":"$n10"}]
+["$A",{"lead":{"name":"Ada","team":"$R0"},"joined":"$D1700000000000","roles":["$#Map",["$R1","admin"]],"home":["$:Point",[3,4]],"stats":"$P1"},1,{"lead":"$R1","score":"$n10"}]
 ```
 
 The same output spread out, with the number of each numbered value:
@@ -619,7 +632,7 @@ The same output spread out, with the number of each numbered value:
       "team": "$R0"                     ada.team is team (#0): the cycle
     },
     "joined": "$D1700000000000",        #2  the Date, as milliseconds
-    "roles": ["$:Map",                  #3  the Map
+    "roles": ["$#Map",                  #3  the Map
       [                                 the Map's payload: [key, value], not numbered
         "$R1",                          the key is ada (#1)
         "admin"

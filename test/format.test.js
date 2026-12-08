@@ -38,7 +38,7 @@ describe('payload', () => {
 		expect(stringify([shared, shared])).toBe('[{"a":1},"$R1"]');
 	});
 
-	test.each([{ value: ['$A', 1] }, { value: [{ a: 1 }, '$R1'] }, { value: ['$:Map', []] }])(
+	test.each([{ value: ['$A', 1] }, { value: [{ a: 1 }, '$R1'] }, { value: ['$#Map', []] }])(
 		'data that looks like a marker stays data: $value',
 		({ value }) => {
 			const json = stringify(value);
@@ -104,7 +104,7 @@ describe('strings that look like markers', () => {
 		'$R0',
 		'$R1',
 		'$S',
-		'$:Map',
+		'$#Map',
 		'$:Custom',
 		'$Xg/a',
 		'$BAQID'
@@ -168,19 +168,40 @@ describe('reducers', () => {
 });
 
 describe('built-in types', () => {
-	// built-in types written as tagged arrays
-	const tagged = ['Map', 'Set', 'Object', 'null', 'Uint8Array', 'DataView'];
+	// built-in types are written as ["$#Name", ...] and custom types as
+	// ["$:Name", ...], so a custom type can have any name
+	const buffer = new Uint8Array([1, 2, 3, 4]).buffer;
 
-	test.each(tagged)('a reviver named %s throws', (name) => {
-		const message = `Cannot use a reviver named ${name}, which is a built-in type`;
-		expect(() => parse('1', { [name]: () => 0 })).toThrow(message);
-		expect(() => unflatten(1, { [name]: () => 0 })).toThrow(message);
+	test.each([
+		{ name: 'Map', value: new Map([[1, 2]]) },
+		{ name: 'Set', value: new Set([1]) },
+		{ name: 'Object', value: Object('x') },
+		{ name: 'null', value: Object.assign(Object.create(null), { a: 1 }) },
+		{ name: 'Uint8Array', value: new Uint8Array(buffer) },
+		{ name: 'DataView', value: new DataView(buffer, 1, 2) }
+	])('a custom type named $name is kept apart from the built-in type', ({ name, value }) => {
+		class Custom {}
+
+		const json = stringify([new Custom(), value], { [name]: (v) => v instanceof Custom && 1 });
+		expect(json.startsWith(`[["$:${name}",1],["$#${name}",`)).toBe(true);
+
+		let calls = 0;
+		const result = parse(json, {
+			[name]: () => {
+				calls += 1;
+				return new Custom();
+			}
+		});
+
+		expect(calls).toBe(1);
+		expect(result[0]).toBeInstanceOf(Custom);
+		expect(result[1]).toEqual(value);
+		expect(Object.prototype.toString.call(result[1])).toBe(Object.prototype.toString.call(value));
 	});
 
-	test.each(tagged)('a reducer named %s throws', async (name) => {
-		const message = `Cannot use a reducer named ${name}, which is a built-in type`;
-		expect(() => stringify(1, { [name]: () => false })).toThrow(message);
-		await expect(stringifyAsync(1, { [name]: () => false })).rejects.toThrow(message);
+	test.each(['["$#Nope",1]', '["$#",1]', '["$#map",[]]'])('rejects %s', (json) => {
+		expect(() => parse(json)).toThrow('Invalid input');
+		expect(() => parse(json, { Nope: () => 0, map: () => 0 })).toThrow('Invalid input');
 	});
 
 	// built-in types written as text are always read as themselves
@@ -246,12 +267,12 @@ describe('built-in types', () => {
 	// a custom type's payload is numbered, since a reducer can return a value
 	// that is used elsewhere too
 	test.each([
-		{ name: 'Set', value: new Set([1]), json: '[["$:Set",[1]],{"id":1},"$R2"]' },
-		{ name: 'Map', value: new Map([[1, 2]]), json: '[["$:Map",[1,2]],{"id":1},"$R2"]' },
+		{ name: 'Set', value: new Set([1]), json: '[["$#Set",[1]],{"id":1},"$R2"]' },
+		{ name: 'Map', value: new Map([[1, 2]]), json: '[["$#Map",[1,2]],{"id":1},"$R2"]' },
 		{
 			name: 'part of a buffer',
 			value: new Uint8Array(new ArrayBuffer(4), 1, 2),
-			json: '[["$:Uint8Array",["$BAAAAAA==",1,2]],{"id":1},"$R3"]'
+			json: '[["$#Uint8Array",["$BAAAAAA==",1,2]],{"id":1},"$R3"]'
 		}
 	])('a $name payload takes no number of its own', ({ value, json }) => {
 		const shared = { id: 1 };
@@ -273,7 +294,7 @@ describe('built-in types', () => {
 		const shared = { id: 1 };
 		const json = stringify([Object.assign(Object.create(null), { a: 1 }), shared, shared]);
 
-		expect(json).toBe('[["$:null",{"a":1}],{"id":1},"$R2"]');
+		expect(json).toBe('[["$#null",{"a":1}],{"id":1},"$R2"]');
 	});
 });
 
@@ -517,8 +538,8 @@ describe('stringifyAsync', () => {
 			});
 
 			expect(json).toBe(
-				`["$A",{"text":"${text}","date":"$D5","bytes":["$:Uint8Array","$BAQIDBA=="],"p":"$P1"},` +
-					'1,[["$:Object","$R1"],"$R2","$D5",["$:Uint16Array","$R4"]]]'
+				`["$A",{"text":"${text}","date":"$D5","bytes":["$#Uint8Array","$BAQIDBA=="],"p":"$P1"},` +
+					'1,[["$#Object","$R1"],"$R2","$D5",["$#Uint16Array","$R4"]]]'
 			);
 
 			const result = read(json);
@@ -539,8 +560,8 @@ describe('stringifyAsync', () => {
 			'["$A","$P1",1,"$P1"]',
 			'["$A","$P1",1,"$P2",2,"$P1"]',
 			// through a box: `Object()` of a promise is the promise itself
-			'["$A","$P1",1,["$:Object","$P1"]]',
-			'["$A","$P1",1,["$:Object","$P2"],2,["$:Object","$P1"]]',
+			'["$A","$P1",1,["$#Object","$P1"]]',
+			'["$A","$P1",1,["$#Object","$P2"],2,["$#Object","$P1"]]',
 			// a promise where there are none
 			'"$P1"',
 			'["$P1"]',
@@ -573,7 +594,7 @@ describe('stringifyAsync', () => {
 
 		// `fromViewInfo` throws for a buffer that isn't one, wherever it is
 		test('rejects a view of something that is not a buffer, in another root', () => {
-			expect(() => read('["$A",{"a":{},"p":"$P1"},1,["$:Uint8Array","$R1"]]')).toThrow(TypeError);
+			expect(() => read('["$A",{"a":{},"p":"$P1"},1,["$#Uint8Array","$R1"]]')).toThrow(TypeError);
 		});
 
 		test('a reviver cannot resolve a promise with a promise', () => {
@@ -693,8 +714,8 @@ describe('reference numbers', () => {
 				// a plain reference, then one to the string a box holds and one to a view's buffer
 				for (const json of [
 					`[{},"$R${number}"]`,
-					`["${long}",["$:Object","$R${number}"]]`,
-					`["$BAAAA",["$:Uint8Array","$R${number}"]]`
+					`["${long}",["$#Object","$R${number}"]]`,
+					`["$BAAAA",["$#Uint8Array","$R${number}"]]`
 				]) {
 					expect(() => read(json)).toThrow('Invalid input');
 				}

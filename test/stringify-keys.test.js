@@ -12,7 +12,7 @@ describe.each([
 		expect(await fn(object)).toBe(expected);
 		expect(await fn(object)).toBe(expected);
 		expect(await fn(Object.assign(Object.create(null), object))).toBe(
-			'["$:null",{"plain":1,"quote\\"":2,"angle\\u003C":3,"newline\\n":4}]'
+			'["$#null",{"plain":1,"quote\\"":2,"angle\\u003C":3,"newline\\n":4}]'
 		);
 	});
 

@@ -177,7 +177,7 @@ describe('parse with allowReferences: false', () => {
 	});
 
 	test('rejects a reference wherever it is', () => {
-		const json = '[{"a":1},{"b":[{"c":["$:Set",["$R1"]]}]}]';
+		const json = '[{"a":1},{"b":[{"c":["$#Set",["$R1"]]}]}]';
 
 		const shared = parse(json);
 		expect(shared[1].b[0].c.has(shared[0])).toBe(true);

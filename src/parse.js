@@ -3,8 +3,8 @@ import { decode64 } from './base64.js';
 import {
 	COLON,
 	DOLLAR,
+	HASH,
 	MIN_SHARED_STRING,
-	TAGGED_TYPES,
 	TEMPORAL_TYPES,
 	VIEW_TYPES,
 	ZERO
@@ -102,13 +102,6 @@ function revive(payload, revivers, options, copy) {
 	for (const _ in Object.prototype) {
 		own_keys = true;
 		break;
-	}
-
-	if (revivers) {
-		for (const name in revivers) {
-			if (TAGGED_TYPES.has(name))
-				throw new Error(`Cannot use a reviver named ${name}, which is a built-in type`);
-		}
 	}
 
 	/**
@@ -281,7 +274,8 @@ function revive(payload, revivers, options, copy) {
 		const first = v[0];
 
 		if (typeof first === 'string' && first.charCodeAt(0) === DOLLAR) {
-			if (first.charCodeAt(1) === COLON) return tagged(v, first.slice(2));
+			if (first.charCodeAt(1) === COLON) return custom(v, first.slice(2));
+			if (first.charCodeAt(1) === HASH) return builtin(v, first.slice(2));
 			if (first === '$S') return sparse(v);
 		}
 
@@ -406,11 +400,11 @@ function revive(payload, revivers, options, copy) {
 	}
 
 	/**
-	 * `["$:Name", ...]`
+	 * `["$#Name", ...]`, a built-in type
 	 * @param {any[]} v
 	 * @param {string} name
 	 */
-	function tagged(v, name) {
+	function builtin(v, name) {
 		switch (name) {
 			case 'Map': {
 				// [key, value, key, value, ...]
@@ -484,6 +478,15 @@ function revive(payload, revivers, options, copy) {
 			return view;
 		}
 
+		invalid();
+	}
+
+	/**
+	 * `["$:Name", ...]`, a custom type
+	 * @param {any[]} v
+	 * @param {string} name
+	 */
+	function custom(v, name) {
 		if (revivers && Object.hasOwn(revivers, name)) {
 			if (v.length !== 2) invalid();
 

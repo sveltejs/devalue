@@ -42,7 +42,7 @@ describe.each(serializers.map(([serialize, deserialize]) => ({ serialize, deseri
 				const serialized = await serialize(value);
 				assert.strictEqual(
 					serialized,
-					serialize === uneval ? 'new Uint8Array([1,2,3])' : '["$:Uint8Array","$BAQID"]'
+					serialize === uneval ? 'new Uint8Array([1,2,3])' : '["$#Uint8Array","$BAQID"]'
 				);
 
 				const result = deserialize(serialized);
@@ -57,7 +57,7 @@ describe.each(serializers.map(([serialize, deserialize]) => ({ serialize, deseri
 			const serialized = await serialize(value);
 			assert.strictEqual(
 				serialized,
-				serialize === uneval ? 'new Uint8Array([])' : '["$:Uint8Array","$B"]'
+				serialize === uneval ? 'new Uint8Array([])' : '["$#Uint8Array","$B"]'
 			);
 			assert.strictEqual(deserialize(serialized).buffer.byteLength, 0);
 		});
@@ -98,7 +98,7 @@ describe.each(serializers.map(([serialize, deserialize]) => ({ serialize, deseri
 				serialized,
 				serialize === uneval
 					? `{file:new Uint8Array([${Array.from(value)}])}`
-					: `{"file":["$:Uint8Array","$B${value.toString('base64')}"]}`
+					: `{"file":["$#Uint8Array","$B${value.toString('base64')}"]}`
 			);
 			assert.strictEqual(deserialize(serialized).file.buffer.byteLength, value.byteLength);
 		});
@@ -125,7 +125,7 @@ test('stringifyAsync only serializes visible Buffer bytes after resolving a prom
 	const value = Buffer.from([255, 1, 2, 3, 255]).subarray(1, 4);
 	assert.strictEqual(
 		await stringifyAsync({ data: Promise.resolve(value) }),
-		'["$A",{"data":"$P1"},1,["$:Uint8Array","$BAQID"]]'
+		'["$A",{"data":"$P1"},1,["$#Uint8Array","$BAQID"]]'
 	);
 });
 

@@ -228,7 +228,7 @@ describe('side-effect-free operations', () => {
 		});
 
 		expect(getter_calls).toEqual(0);
-		expect(result).toEqual('["$:null",{}]');
+		expect(result).toEqual('["$#null",{}]');
 	});
 
 	test('get override reads through descriptors without invoking getters', () => {
@@ -391,7 +391,7 @@ describe('handle-based operations', () => {
 	test('only serializes visible Buffer bytes through handles', () => {
 		const buffer = Buffer.from([255, 1, 2, 3, 255]).subarray(1, 4);
 		expect(stringify(h(buffer), undefined, { operations: handle_operations })).toBe(
-			'["$:Uint8Array","$BAQID"]'
+			'["$#Uint8Array","$BAQID"]'
 		);
 	});
 

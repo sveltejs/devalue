@@ -129,7 +129,7 @@ describe('parse operations option', () => {
 				}
 			}
 		};
-		const json = '["$:null",{"__proto__":{"isAdmin":true}}]';
+		const json = '["$#null",{"__proto__":{"isAdmin":true}}]';
 		const message = 'Cannot parse an object with a `__proto__` property';
 
 		assert.throws(
@@ -224,11 +224,11 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		// custom value would read as [buffer, byteOffset, length], so then the
 		// custom value is written first and referred to
 		function view(tag, bounds, revivers) {
-			if (bounds.length) return revive(['$:' + tag, [['$:Fake', 0], ...bounds]], revivers);
+			if (bounds.length) return revive(['$#' + tag, [['$:Fake', 0], ...bounds]], revivers);
 			return revive(
 				[
 					['$:Fake', 0],
-					['$:' + tag, '$R1']
+					['$#' + tag, '$R1']
 				],
 				revivers
 			)[1];
@@ -367,7 +367,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('validates backing buffers returned by custom operations', () => {
 			assert.throws(
 				() =>
-					revive(['$:Uint8Array', '$BAA=='], undefined, {
+					revive(['$#Uint8Array', '$BAA=='], undefined, {
 						operations: { fromArrayBuffer: () => 1024 }
 					}),
 				(error) => error instanceof TypeError
@@ -380,7 +380,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 					revive(
 						[
 							['$:Fake', 0],
-							['$:Uint8Array', '$R1']
+							['$#Uint8Array', '$R1']
 						],
 						{
 							Fake: () => 1024
@@ -393,7 +393,7 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 		test('allows custom view operations to use opaque revived buffers', () => {
 			const handle = {};
 			const result = revive(
-				['$:Uint8Array', [['$:Fake', 0], 2, 4]],
+				['$#Uint8Array', [['$:Fake', 0], 2, 4]],
 				{ Fake: () => handle },
 				{
 					operations: {

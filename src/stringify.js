@@ -7,13 +7,7 @@ import {
 	format_path,
 	stringify_string
 } from './utils.js';
-import {
-	DOLLAR,
-	MIN_SHARED_STRING,
-	TAGGED_TYPES,
-	TEMPORAL_TYPES,
-	VIEW_TYPES
-} from './constants.js';
+import { DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
 import { encode64 } from './base64.js';
 import { default_stringify_operations as defaults, merge_operations } from './operations.js';
 
@@ -30,11 +24,11 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //   "$T<0-7>..."       Temporal, see TEMPORAL_TYPES
 //   "$R12"             the value numbered 12
 //   "$P3"              promise 3
-//   ["$:Name", payload]         a custom type, or one of these built-in ones:
-//   ["$:Map", [key, value, ...]]  ["$:Set", [value, ...]]
-//   ["$:Object", primitive]     a boxed primitive
-//   ["$:null", {...}]           an object with a null prototype
-//   ["$:Uint8Array", buffer]    or [buffer, byteOffset, length] for part of one
+//   ["$:Name", payload]         a custom type, named after its reducer
+//   ["$#Map", [key, value, ...]]  ["$#Set", [value, ...]]
+//   ["$#Object", primitive]     a boxed primitive
+//   ["$#null", {...}]           an object with a null prototype
+//   ["$#Uint8Array", buffer]    or [buffer, byteOffset, length] for part of one
 //   ["$S", length, index, value, ...]  a sparse array
 //
 // The reader numbers values as it meets them, starting with the value itself
@@ -112,11 +106,7 @@ function writer(value, reducers, options, async) {
 	const fast = !options?.operations;
 
 	/** @type {Array<{ tag: string, fn: (value: any) => any }>} */
-	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => {
-		if (TAGGED_TYPES.has(key))
-			throw new Error(`Cannot use a reducer named ${key}, which is a built-in type`);
-		return { tag: `$:${key}`, fn };
-	});
+	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => ({ tag: `$:${key}`, fn }));
 
 	/** @type {Map<any, number>} */
 	const seen = new Map();
@@ -616,7 +606,7 @@ function writer(value, reducers, options, async) {
 				case 'String':
 				case 'Boolean':
 				case 'BigInt':
-					out = ['$:Object', w(ops.unbox(thing))];
+					out = ['$#Object', w(ops.unbox(thing))];
 					break;
 
 				case 'Date': {
@@ -648,7 +638,7 @@ function writer(value, reducers, options, async) {
 					const values = [];
 					for (const value of ops.valuesOf(thing)) values.push(w(value));
 
-					out = ['$:Set', values];
+					out = ['$#Set', values];
 					break;
 				}
 
@@ -665,7 +655,7 @@ function writer(value, reducers, options, async) {
 						}
 					}
 
-					out = ['$:Map', entries];
+					out = ['$#Map', entries];
 					break;
 				}
 
@@ -678,12 +668,12 @@ function writer(value, reducers, options, async) {
 						const info = ops.viewInfo(thing);
 
 						if (info.byteLength === info.bufferByteLength) {
-							out = ['$:' + tag, w(info.buffer)];
+							out = ['$#' + tag, w(info.buffer)];
 						} else {
 							// a view of part of its buffer has [buffer, byteOffset, length] as
 							// its payload
 							const length = tag === 'DataView' ? info.byteLength : info.length;
-							out = ['$:' + tag, [w(info.buffer), info.byteOffset, length]];
+							out = ['$#' + tag, [w(info.buffer), info.byteOffset, length]];
 						}
 
 						break;
@@ -702,7 +692,7 @@ function writer(value, reducers, options, async) {
 
 					out = object(thing, shape.keys);
 
-					if (shape.kind === 'null-proto') out = ['$:null', out];
+					if (shape.kind === 'null-proto') out = ['$#null', out];
 				}
 			}
 		}

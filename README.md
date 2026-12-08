@@ -181,7 +181,7 @@ const node = devalue.parse(stringified, {
 });
 ```
 
-Built-in types are always read as themselves. A reviver or reducer can't be named `Map`, `Set`, `Object`, `null`, `DataView` or after a typed array such as `Uint8Array`, since those names are used for built-in types in the output, and `parse` or `stringify` throws if one is. Other names are fine: a custom type named `Date` is kept apart from real dates.
+A reviver is only ever given values of its own custom type. Built-in types such as `Map` and `Date` are always read as themselves, so a custom type can have any name, including `Map` or `Date`, without being mixed up with the built-in one.
 
 You can also use custom types with `uneval` by specifying a custom replacer:
 
