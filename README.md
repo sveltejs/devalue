@@ -73,14 +73,14 @@ Use `stringify` and `parse` when evaluating JavaScript isn't an option (such as 
 
 Because `parse` preserves repeated and cyclical references, a small payload can describe a value that is expensive for other code to work with. An array that is referenced a thousand times costs a few bytes each time in the payload, but code that copies or walks the parsed value — a schema validator, `JSON.stringify`, `structuredClone` — handles the whole array every time it is reached.
 
-Therefore, when parsing untrusted input (for example, data from the client being sent back to the server), use the `references: false` option. It rejects any payload that contains a reference, so the result has no repeated or cyclical values and what `parse` builds is no larger than the payload describes, just like with `JSON.parse`. On the sending side, pass the same option to `stringify` or `stringifyAsync`. Repeated values are then written out in full each time, and cyclical values throw:
+Therefore, when parsing untrusted input (for example, data from the client being sent back to the server), use the `allowReferences: false` option. It rejects any payload that contains a reference, so the result has no repeated or cyclical values and what `parse` builds is no larger than the payload describes, just like with `JSON.parse`. On the sending side, pass the same option to `stringify` or `stringifyAsync`. Repeated values are then written out in full each time, and cyclical values throw:
 
 ```js
 // client
-const serialized = devalue.stringify(data, undefined, { references: false });
+const serialized = devalue.stringify(data, undefined, { allowReferences: false });
 
 // server
-const value = devalue.parse(serialized, undefined, { references: false });
+const value = devalue.parse(serialized, undefined, { allowReferences: false });
 ```
 
 The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. The declared length of a sparse array is not covered either.

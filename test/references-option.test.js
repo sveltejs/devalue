@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { DevalueError, parse, stringify, stringifyAsync, unflatten } from '../src/index.js';
 
-const strict = { references: false };
+const strict = { allowReferences: false };
 
-describe('stringify with references: false', () => {
+describe('stringify with allowReferences: false', () => {
 	test('writes a shared object out each time', () => {
 		const shared = { a: 1 };
 		const value = { x: shared, y: shared };
@@ -121,8 +121,8 @@ describe('stringify with references: false', () => {
 	});
 });
 
-describe('parse with references: false', () => {
-	const message = 'Cannot parse a repeated reference when `references` is `false`';
+describe('parse with allowReferences: false', () => {
+	const message = 'Cannot parse a repeated reference when `allowReferences` is `false`';
 
 	test('rejects the same promise in two places', () => {
 		const json = '["$A",["$P1","$P1"],1,{"a":1}]';

@@ -59,7 +59,7 @@ import { default_stringify_operations as defaults, merge_operations } from './op
 //
 // Without promises, the output is just the main root.
 
-const CIRCULAR = 'Cannot stringify a circular reference when `references` is `false`';
+const CIRCULAR = 'Cannot stringify a circular reference when `allowReferences` is `false`';
 const THENABLE = 'Cannot stringify a Promise or thenable — use stringifyAsync instead';
 const PROTO = 'Cannot stringify objects with __proto__ keys';
 
@@ -106,7 +106,7 @@ export async function stringifyAsync(value, reducers, options) {
  */
 function writer(value, reducers, options, async) {
 	const ops = merge_operations(defaults, options?.operations);
-	const references = options?.references ?? true;
+	const references = options?.allowReferences ?? true;
 
 	// with the default operations the value can be read directly
 	const fast = !options?.operations;
@@ -124,7 +124,7 @@ function writer(value, reducers, options, async) {
 	/** @type {Map<string, number>} */
 	const seen_strings = new Map();
 
-	// the values on the way to the one being written, when `references` is `false`
+	// the values on the way to the one being written, when `allowReferences` is `false`
 	/** @type {any[]} */
 	const stack = [];
 

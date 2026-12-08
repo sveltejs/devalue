@@ -419,7 +419,7 @@ async function each_seed(count, fn) {
 	}
 }
 
-const strict = { references: false };
+const strict = { allowReferences: false };
 
 /**
  * Whether the output has a reference in it: a whole string value that is

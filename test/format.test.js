@@ -44,7 +44,7 @@ describe('payload', () => {
 			const json = stringify(value);
 
 			expect(parse(json)).toEqual(value);
-			expect(parse(json, undefined, { references: false })).toEqual(value);
+			expect(parse(json, undefined, { allowReferences: false })).toEqual(value);
 		}
 	);
 
@@ -311,7 +311,7 @@ describe('reading the value', () => {
 		const value = freeze({ plain: { list: [1, 2, 3] }, shared, again: [shared, NaN], price: '$5' });
 
 		expect(parse(stringify(value))).toEqual(value);
-		expect(parse(stringify(value, undefined, { references: false }))).toEqual(value);
+		expect(parse(stringify(value, undefined, { allowReferences: false }))).toEqual(value);
 	});
 
 	test('an array subclass is copied, so its own toJSON has no say', () => {

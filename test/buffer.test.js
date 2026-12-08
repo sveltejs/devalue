@@ -212,7 +212,7 @@ describe('base64 placeholders', () => {
 	const reducers = { Wrapper: (/** @type {any} */ v) => v instanceof Wrapper && v.value };
 	const revivers = { Wrapper: (/** @type {string} */ v) => new Wrapper(v) };
 
-	for (const options of [undefined, { references: false }, { operations: {} }]) {
+	for (const options of [undefined, { allowReferences: false }, { operations: {} }]) {
 		test.each(Object.keys(values))(`%s, ${JSON.stringify(options ?? {})}`, (name) => {
 			const value = values[name]();
 			const json = stringify(value, reducers, options);

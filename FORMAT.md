@@ -415,15 +415,15 @@ If a custom value's payload refers back to the custom value itself, the reader t
 
 ### Writing without references
 
-With `{ references: false }`, `stringify` never writes `$R`. A shared value is written out in full each time it appears, and a circular value throws `Cannot stringify a circular reference when references is false`.
+With `{ allowReferences: false }`, `stringify` never writes `$R`. A shared value is written out in full each time it appears, and a circular value throws `Cannot stringify a circular reference when allowReferences is false`.
 
 ```js
 const shared = { a: 1 };
-stringify([shared, shared], undefined, { references: false });
+stringify([shared, shared], undefined, { allowReferences: false });
 // [{"a":1},{"a":1}]
 ```
 
-`parse` with `{ references: false }` numbers nothing. It rejects the first `$R` it meets, whatever its number, and the same `$P` appearing twice, with `Cannot parse a repeated reference when references is false`. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
+`parse` with `{ allowReferences: false }` numbers nothing. It rejects the first `$R` it meets, whatever its number, and the same `$P` appearing twice, with `Cannot parse a repeated reference when allowReferences is false`. A value read this way is never larger than its text, which matters for untrusted input: a few bytes of `$R` could otherwise stand for a large shared value that later code walks many times.
 
 ## Promises
 
@@ -462,10 +462,10 @@ await stringifyAsync({ x: p, y: p });
 
 A promise that has already resolved is still written as a promise. A value with no promises in it is written exactly as `stringify` writes it, with no `$A`.
 
-With `{ references: false }`, each place a promise appears gets its own number, and its result is written once for each place:
+With `{ allowReferences: false }`, each place a promise appears gets its own number, and its result is written once for each place:
 
 ```js
-await stringifyAsync([p, p], undefined, { references: false });
+await stringifyAsync([p, p], undefined, { allowReferences: false });
 // ["$A",["$P1","$P2"],1,{"a":1},2,{"a":1}]
 ```
 

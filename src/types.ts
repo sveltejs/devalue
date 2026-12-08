@@ -317,10 +317,10 @@ export interface StringifyOptions {
 	 * referenced after that. Defaults to `true`.
 	 *
 	 * Set this to `false` to produce a payload that `parse` and `unflatten`
-	 * accept with `references: false`. Repeated values are then written out
+	 * accept with `allowReferences: false`. Repeated values are then written out
 	 * in full each time, and a circular reference throws a `DevalueError`.
 	 */
-	references?: boolean;
+	allowReferences?: boolean;
 }
 
 /**
@@ -535,9 +535,9 @@ export interface ParseOptions {
 	 * contains references is then rejected, so the result has no repeated
 	 * or circular values and what devalue builds is no larger than the
 	 * payload describes. The payload has to come from `stringify` or
-	 * `stringifyAsync` with `references: false`.
+	 * `stringifyAsync` with `allowReferences: false`.
 	 *
 	 * Custom revivers and `operations` are not constrained by this option.
 	 */
-	references?: boolean;
+	allowReferences?: boolean;
 }

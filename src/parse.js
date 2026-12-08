@@ -15,7 +15,7 @@ import { digits, is_valid_array_index, is_valid_array_len } from './utils.js';
 // see stringify.js for a description of the output
 
 const PROTO = 'Cannot parse an object with a `__proto__` property';
-const REPEATED = 'Cannot parse a repeated reference when `references` is `false`';
+const REPEATED = 'Cannot parse a repeated reference when `allowReferences` is `false`';
 
 // holds the number of a value that is still being read, such as a custom value
 // whose reviver hasn't returned yet. a reference to it is a cycle with nothing
@@ -56,7 +56,7 @@ export function unflatten(parsed, revivers, options) {
  * @param {boolean} copy whether to copy containers. If `false`, `revive` may modify `payload` or any of its children
  */
 function revive(payload, revivers, options, copy) {
-	const strict = (options?.references ?? true) === false;
+	const strict = (options?.allowReferences ?? true) === false;
 
 	// a value with promises in it is ["$A", root, 2, result, 1, result, ...],
 	// where each result follows the number of the promise it belongs to
@@ -80,7 +80,7 @@ function revive(payload, revivers, options, copy) {
 	// the fourth value that was given a number. Which values get one is
 	// described at the top of stringify.js. They are counted across the whole
 	// output, so what a promise resolved to can refer to a value in the main
-	// root, or in a result that comes before it. null when `references` is
+	// root, or in a result that comes before it. null when `allowReferences` is
 	// `false`, since nothing can then be referred to
 	/** @type {any[] | null} */
 	const values = strict ? null : [];
