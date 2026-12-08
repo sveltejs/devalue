@@ -50,7 +50,7 @@ describe('flatten', () => {
 		const reducers = { Point: (v) => v instanceof Point && [v.x, v.y] };
 
 		expect(flatten([point, point], reducers)).toEqual([['$:Point', [1, 2]], '$R1']);
-		expect(flatten([point, point], reducers, { references: false })).toEqual([
+		expect(flatten([point, point], reducers, { allowReferences: false })).toEqual([
 			['$:Point', [1, 2]],
 			['$:Point', [1, 2]]
 		]);
