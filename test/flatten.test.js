@@ -28,7 +28,7 @@ describe('flatten', () => {
 
 	test('gives the base64 text of a buffer, not a placeholder', () => {
 		const bytes = new Uint8Array([1, 2, 3]);
-		expect(flatten({ bytes })).toEqual({ bytes: ['$:Uint8Array', '$BAQID'] });
+		expect(flatten({ bytes })).toEqual({ bytes: ['$#Uint8Array', '$BAQID'] });
 		expect(flatten([bytes.buffer, bytes.buffer])).toEqual(['$BAQID', '$R1']);
 	});
 
