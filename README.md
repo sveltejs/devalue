@@ -109,7 +109,7 @@ A promise goes in and a promise comes out: wherever the value held a promise, th
 
 ### `flatten` and `unflatten`
 
-When devalued data is one part of a larger JSON document, `flatten` gives you what `stringify` would write, before it is turned into text. You can put it inside something larger and pass the whole thing to `JSON.stringify`, or to anything that takes a JSON value, such as `Response.json`. `unflatten` revives just the bit you need:
+When devalued data is one part of a larger JSON document, use `flatten`. It turns your value into plain JSON-compatible data, with dates, Maps, repeated references and so on encoded the same way `stringify` encodes them. You can then put it inside a larger object and serialize the whole thing with `JSON.stringify`, or pass it to something like `Response.json`. On the other side, `unflatten` turns it back into the original value:
 
 ```js
 import * as devalue from 'devalue';

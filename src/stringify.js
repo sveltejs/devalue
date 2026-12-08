@@ -88,11 +88,10 @@ export async function stringifyAsync(value, reducers, options) {
 }
 
 /**
- * Turn a value into what `stringify` would write, before it becomes text: a
- * value that can be passed to `JSON.stringify` as part of something larger,
- * and read back with `devalue.unflatten`. Parts of the value that need no
- * change are returned as they are, not copied, so the value shouldn't be
- * changed until the result has been turned into text
+ * Flatten a value into a JSON-compatible value, which can be put inside
+ * something larger and passed to `JSON.stringify`. Pass it to `unflatten` to
+ * recreate the value. Parts that need no change are not copied, so don't
+ * change `value` until the result has been serialized
  * @param {any} value
  * @param {Record<string, (value: any) => any>} [reducers]
  * @param {StringifyOptions} [options]
@@ -106,10 +105,11 @@ export function flatten(value, reducers, options) {
 }
 
 /**
- * Like `flatten`, for a value that holds promises, as `stringifyAsync` is to
- * `stringify`. As with `flatten`, the result shares parts with the value, so
- * the value shouldn't be changed until it resolves and the result has been
- * turned into text
+ * Flatten a value that may hold promises into a JSON-compatible value, which
+ * can be put inside something larger and passed to `JSON.stringify`. Pass it
+ * to `unflatten` to recreate the value, with a promise wherever it had one.
+ * Parts that need no change are not copied, so don't change `value` until the
+ * returned promise resolves and the result has been serialized
  * @param {any} value
  * @param {Record<string, (value: any) => any>} [reducers]
  * @param {StringifyOptions} [options]
