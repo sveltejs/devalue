@@ -1,8 +1,3 @@
-// The largest valid value for a JavaScript array's `length` property,
-// and the largest valid array index (one less than the max length).
-export const MAX_ARRAY_LEN = 2 ** 32 - 1;
-export const MAX_ARRAY_INDEX = MAX_ARRAY_LEN - 1;
-
 // strings at least this long are written once per output and referenced after that
 export const MIN_SHARED_STRING = 32;
 

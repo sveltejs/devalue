@@ -1,4 +1,4 @@
-import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN, ZERO } from './constants.js';
+import { ZERO } from './constants.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
 const reserved_names =
@@ -97,16 +97,6 @@ export function is_buffer(thing) {
 	return typeof Buffer !== 'undefined' && Buffer.isBuffer(thing);
 }
 
-/**
- * Emit an array whose storage is not proportional to its declared length.
- * Touching and deleting the largest valid index forces dictionary elements
- * before setting the length; assigning .length on [] can still eagerly allocate.
- * @param {number} length
- */
-export function stringify_sparse_array(length) {
-	return `(function(a){a[${MAX_ARRAY_INDEX}]=0;delete a[${MAX_ARRAY_INDEX}];a.length=${length};return a}([]))`;
-}
-
 /** Returns the compact JavaScript identifier at `index`. @param {number} index */
 export function get_name(index) {
 	let name = '';
@@ -176,76 +166,6 @@ const is_identifier = /^[a-zA-Z_$][a-zA-Z_$0-9]*$/;
 function stringify_key(key) {
 	return is_identifier.test(key) ? '.' + key : '[' + JSON.stringify(key) + ']';
 }
-
-/** @param {number} n */
-export function is_valid_array_index(n) {
-	if (!Number.isInteger(n)) return false;
-	if (n < 0) return false;
-	if (n > MAX_ARRAY_INDEX) return false;
-	return true;
-}
-
-/** @param {number} n */
-export function is_valid_array_len(n) {
-	if (!Number.isInteger(n)) return false;
-	if (n < 0) return false;
-	if (n > MAX_ARRAY_LEN) return false;
-	return true;
-}
-
-/** @param {string} s */
-function is_valid_array_index_string(s) {
-	if (s.length === 0) return false;
-	if (s.length > 1 && s.charCodeAt(0) === ZERO) return false; // leading zero
-	for (let i = 0; i < s.length; i++) {
-		const c = s.charCodeAt(i);
-		if (c < ZERO || c > ZERO + 9) return false;
-	}
-	// by this point we know it's a string of digits, but it has to be within
-	// the range of valid array indices
-	return is_valid_array_index(+s);
-}
-
-/**
- * Returns the length of the leading run of valid array indices in `keys`.
- * @param {readonly string[]} keys
- */
-function array_index_cut(keys) {
-	for (var i = keys.length - 1; i >= 0; i--) {
-		if (is_valid_array_index_string(keys[i])) {
-			break;
-		}
-	}
-	return i + 1;
-}
-
-/**
- * Finds the populated indices of an array.
- * @param {unknown[]} array
- */
-export function valid_array_indices(array) {
-	const keys = Object.keys(array);
-	keys.length = array_index_cut(keys);
-	return keys;
-}
-
-/**
- * Given the own enumerable string keys of an array-like value, in property
- * order, returns the leading run of them that are valid array indices.
- *
- * This is the filtering half of the `indicesOf` stringify operation,
- * exposed so that custom operations — which typically already have the keys
- * in hand, e.g. from a foreign runtime — don't have to reimplement it.
- *
- * Does not modify `keys`.
- *
- * @param {readonly string[]} keys
- * @returns {string[]}
- */
-export function filter_array_indices(keys) {
-	return keys.slice(0, array_index_cut(keys));
-}
-
 /**
  * The number written in `s` from `start` up to `end`. It has to be plain
  * digits with no leading zero, which is also the fastest thing to read

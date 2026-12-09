@@ -111,7 +111,7 @@ export type UnevalReplacer = (
  *   `tagOf`, `lengthOf`, `timeOf`) or its constituents, which remain in value space
  *   (`valuesOf`, `entriesOf`)
  * - `xxxInfo` — multi-field descriptors mixing host data and constituent
- *   values (`viewInfo`, `regExpInfo`)
+ *   values (`viewInfo`)
  * - bare verbs (`get`, `unbox`, `identify`) — accessors whose results remain
  *   in value space
  *
@@ -202,9 +202,6 @@ export interface StringifyOperations {
 	 */
 	toStringValue(value: any): string;
 
-	/** Returns the source and flags of a `RegExp` value. */
-	regExpInfo(regexp: any): { source: string; flags: string };
-
 	/**
 	 * Returns an iterable over the elements of a `Set` value. The iterable
 	 * is consumed on the host; elements may be foreign values/handles.
@@ -251,20 +248,6 @@ export interface StringifyOperations {
 	hasOwn(value: any, key: string | number): boolean;
 
 	/**
-	 * Returns the populated indices of a (sparse) `Array` value as strings,
-	 * in ascending order.
-	 *
-	 * Implementations that already have the value's own enumerable string
-	 * keys — as a foreign-runtime implementation typically does — should pass
-	 * them through the exported `filterArrayIndices` helper rather than
-	 * reimplementing the filtering, which encodes the sparse-array heuristic.
-	 *
-	 * Equivalent to `Object.keys(array)` filtered to
-	 * valid array indices.
-	 */
-	indicesOf(array: any): string[];
-
-	/**
 	 * Classifies a plain-object candidate:
 	 * - `{ kind: 'plain' | 'null-proto', keys }` — a serializable POJO and
 	 *   its own enumerable string keys
@@ -289,7 +272,6 @@ export interface DefaultStringifyOperations extends StringifyOperations {
 		value: undefined | null | boolean | number | bigint | string
 	): undefined | null | boolean | number | bigint | string;
 	timeOf(date: Date): number;
-	regExpInfo(regexp: RegExp): { source: string; flags: string };
 	valuesOf(set: Set<any>): Set<any>;
 	entriesOf(map: Map<any, any>): Map<any, any>;
 	viewInfo(view: any): {
@@ -301,7 +283,6 @@ export interface DefaultStringifyOperations extends StringifyOperations {
 	};
 	toArrayBuffer(buffer: ArrayBuffer): ArrayBuffer;
 	lengthOf(array: any[]): number;
-	indicesOf(array: any[]): string[];
 }
 
 /** Options for `stringify` and `stringifyAsync`. */
@@ -349,8 +330,7 @@ export interface StringifyOptions {
  *   `fromTime` / `timeOf`, `fromStringValue` / `toStringValue`,
  *   `fromArrayBuffer` / `toArrayBuffer`).
  * - `fromXxxInfo` — construction from a multi-field descriptor, the inverse
- *   of the corresponding `xxxInfo` (`fromRegExpInfo` / `regExpInfo`,
- *   `fromViewInfo` / `viewInfo`).
+ *   of the corresponding `xxxInfo` (`fromViewInfo` / `viewInfo`).
  * - `createXxx` — empty value-space containers, populated afterwards by the
  *   mutators. That ordering is what makes cyclic values possible: the empty
  *   container is cached before its contents are revived.
@@ -394,12 +374,6 @@ export interface ParseOperations {
 	fromArrayBuffer(buffer: ArrayBuffer): any;
 
 	/**
-	 * Creates a `RegExp` from its source and flags. The inverse of
-	 * `regExpInfo`. `flags` is `undefined` when the pattern had no flags.
-	 */
-	fromRegExpInfo(source: string, flags: string | undefined): any;
-
-	/**
 	 * Creates a typed array or `DataView` over an already-revived buffer.
 	 * The inverse of `viewInfo`. `tag` is the constructor name (e.g.
 	 * `'Uint8Array'`, `'DataView'`). `byteOffset` and `length` are
@@ -432,14 +406,6 @@ export interface ParseOperations {
 	 * allocate eagerly. Indices that are never set must remain holes.
 	 */
 	createArray(length: number): any;
-
-	/**
-	 * Creates a sparse array of the given length, to be populated with
-	 * `set`. Unlike `createArray`, the length comes from the input rather
-	 * than being bounded by it, so implementations must not allocate
-	 * storage proportional to it.
-	 */
-	createSparseArray(length: number): any;
 
 	/** Creates an empty object, to be populated with `set`. */
 	createObject(): any;
@@ -475,7 +441,7 @@ export interface ParseOperations {
 
 	/**
 	 * Sets an element or property on a value created by `createArray`,
-	 * `createSparseArray`, `createObject` or `createNullPrototypeObject`.
+	 * `createObject` or `createNullPrototypeObject`.
 	 * The inverse of `get`, which likewise serves both arrays and objects.
 	 */
 	set(target: any, key: string | number, value: any): void;
@@ -495,7 +461,6 @@ export interface DefaultParseOperations extends ParseOperations {
 	fromTime(time: number): Date;
 	fromStringValue(tag: StringValueTag, text: string): URL | URLSearchParams | object;
 	fromArrayBuffer(buffer: ArrayBuffer): ArrayBuffer;
-	fromRegExpInfo(source: string, flags: string | undefined): RegExp;
 	fromViewInfo(
 		tag: ViewTag,
 		buffer: ArrayBufferLike,
@@ -504,7 +469,6 @@ export interface DefaultParseOperations extends ParseOperations {
 	): TypedArray | DataView;
 	box(value: any): object;
 	createArray(length: number): any[];
-	createSparseArray(length: number): any[];
 	createObject(): Record<string, any>;
 	createNullPrototypeObject(): Record<string, any>;
 	createSet(): Set<any>;

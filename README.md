@@ -5,7 +5,6 @@ Like `JSON.stringify`, but handles
 - cyclical references (`obj.self = obj`)
 - repeated references (`[value, value]`)
 - `undefined`, `Infinity`, `NaN`, `-0`
-- regular expressions
 - dates
 - `Map` and `Set`
 - `BigInt`
@@ -13,6 +12,7 @@ Like `JSON.stringify`, but handles
 - `URL` and `URLSearchParams`
 - `Temporal`
 - custom types via replacers, reducers and revivers
+- regular expressions, [if you opt in](#regular-expressions)
 - promises (via `stringifyAsync`)
 
 Try it out [here](https://svelte.dev/repl/138d70def7a748ce9eda736ef1c71239?version=3.49.0).
@@ -83,7 +83,7 @@ const serialized = devalue.stringify(data, undefined, { allowReferences: false }
 const value = devalue.parse(serialized, undefined, { allowReferences: false });
 ```
 
-The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. The declared length of a sparse array is not covered either.
+The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input.
 
 ### `stringifyAsync`
 
@@ -197,6 +197,23 @@ The replacer must return a source created with the supplied `js` tag, or `undefi
 
 Note that any variables referenced in the resulting JavaScript (like `Vector` in the example above) must be in scope when it runs.
 
+### Regular expressions
+
+Regular expressions are not supported by default: `uneval`, `stringify` and `stringifyAsync` throw on them. A pattern is code rather than data, and some patterns take exponential time on the right input. If you need them, devalue exports helpers that add them back as a custom type, under the name `RegExp`:
+
+```js
+const source = devalue.uneval(value, devalue.regexpReplacer);
+
+const stringified = devalue.stringify(value, { RegExp: devalue.regexpReducer });
+const value = devalue.parse(stringified, { RegExp: devalue.regexpReviver });
+```
+
+Only opt in if the code receiving these values can handle them safely. In particular, don't run a regular expression from an untrusted source against a string from an untrusted source.
+
+### Sparse arrays
+
+Sparse arrays (arrays with holes, such as `[1, , 3]`) are not supported: `uneval`, `stringify` and `stringifyAsync` throw on them.
+
 ## Custom operations
 
 Every introspection `stringify` performs on the value being serialized — property reads, prototype method calls, iteration, type classification — goes through an operations interface that you can override via the `operations` option. Omitted members fall back to the defaults (exported as `defaultStringifyOperations`), which behave exactly as devalue always has.
@@ -234,12 +251,6 @@ const stringified = devalue.stringify(rootHandle, undefined, {
     // ... see StringifyOperations for the full interface
   }
 });
-```
-
-Some operations have a non-obvious contract that is easy to get subtly wrong. Where the work is not specific to your values, devalue exports the pieces so you don't have to reimplement them — `filterArrayIndices` does the array-index filtering that `indicesOf` needs, given keys you already have:
-
-```js
-indicesOf: (handle) => devalue.filterArrayIndices(handle.ownEnumerableStringKeys());
 ```
 
 Reducers compose with custom operations: they receive the raw value/handle, and whatever they return is serialized through the same operations.

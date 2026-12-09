@@ -21,9 +21,6 @@ function benchmark(label, value, iterations, reducers) {
 	};
 }
 
-const sparse = [];
-sparse[1000000] = records(1);
-
 export default [
 	benchmark('small object', { id: 42, name: 'Jane Smith', roles: ['admin', 'editor'] }, 100000),
 	benchmark('100 records', records(100), 500),
@@ -66,6 +63,5 @@ export default [
 	),
 	benchmark('repeated long strings', Array(1000).fill('x'.repeat(256)), 200),
 	benchmark('2000 custom values', vectors, 50, reducers),
-	benchmark('2000 refs, 200 custom values', shared_vectors, 50, reducers),
-	benchmark('sparse array', sparse, 20000)
+	benchmark('2000 refs, 200 custom values', shared_vectors, 50, reducers)
 ];

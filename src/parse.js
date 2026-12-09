@@ -10,7 +10,7 @@ import {
 	ZERO
 } from './constants.js';
 import { default_parse_operations as defaults, merge_operations } from './operations.js';
-import { digits, is_valid_array_index, is_valid_array_len } from './utils.js';
+import { digits } from './utils.js';
 
 // see stringify.js for a description of the output
 
@@ -223,16 +223,6 @@ function revive(payload, revivers, options, copy) {
 				return register(ops.fromTime(time));
 			}
 
-			// X
-			case 88: {
-				const slash = s.indexOf('/', 2);
-				if (slash === -1) invalid();
-
-				const source = s.slice(slash + 1);
-				const flags = s.slice(2, slash);
-				return register(ops.fromRegExpInfo(source, flags || undefined));
-			}
-
 			// B
 			case 66:
 				return register(ops.fromArrayBuffer(decode64(s.slice(2))));
@@ -276,7 +266,6 @@ function revive(payload, revivers, options, copy) {
 		if (typeof first === 'string' && first.charCodeAt(0) === DOLLAR) {
 			if (first.charCodeAt(1) === COLON) return custom(v, first.slice(2));
 			if (first.charCodeAt(1) === HASH) return builtin(v, first.slice(2));
-			if (first === '$S') return sparse(v);
 		}
 
 		if (in_place) {
@@ -290,8 +279,7 @@ function revive(payload, revivers, options, copy) {
 
 				if (typeof child === 'string') {
 					if (child.charCodeAt(0) === DOLLAR) {
-						if (child === '$h') delete v[i];
-						else v[i] = string(child);
+						v[i] = string(child);
 					} else if (values !== null && child.length >= MIN_SHARED_STRING) {
 						values.push(child);
 					}
@@ -306,36 +294,7 @@ function revive(payload, revivers, options, copy) {
 
 		const out = register(ops.createArray(v.length));
 
-		for (let i = 0; i < v.length; i += 1) {
-			const child = v[i];
-			if (child !== '$h') ops.set(out, i, build(child));
-		}
-
-		return out;
-	}
-
-	/**
-	 * `["$S", length, index, value, ...]`
-	 * @param {any[]} v
-	 */
-	function sparse(v) {
-		const length = v[1];
-
-		if (!is_valid_array_len(length)) invalid();
-
-		// `length` comes from the input rather than being bounded by it, so
-		// `createSparseArray` is responsible for not allocating storage
-		// proportional to it.
-		const out = register(ops.createSparseArray(length));
-
-		for (let i = 2; i < v.length; i += 2) {
-			// anything but an index, such as "__proto__", could set something
-			// other than an element
-			const index = v[i];
-			if (!is_valid_array_index(index)) invalid();
-
-			ops.set(out, index, build(v[i + 1]));
-		}
+		for (let i = 0; i < v.length; i += 1) ops.set(out, i, build(v[i]));
 
 		return out;
 	}

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { parse, stringify, stringifyAsync, unflatten } from '../src/index.js';
+import {
+	parse,
+	stringify,
+	stringifyAsync,
+	unflatten,
+	regexpReducer,
+	regexpReviver
+} from '../src/index.js';
 import { get_type } from '../src/utils.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
@@ -24,8 +31,9 @@ class Vec {
 		this.y = y;
 	}
 }
-const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y] };
-const revivers = { Vec: ([x, y]) => new Vec(x, y) };
+// regular expressions are generated too, so their helpers are tested here
+const reducers = { Vec: (v) => v instanceof Vec && [v.x, v.y], RegExp: regexpReducer };
+const revivers = { Vec: ([x, y]) => new Vec(x, y), RegExp: regexpReviver };
 
 const long = (s) => s.padEnd(40, '-');
 const strings = [
@@ -161,8 +169,6 @@ function generate(mode) {
 				if (mode.cycles) pool.push(a);
 				const n = int(5);
 				for (let i = 0; i < n; i++) a.push(value(depth - 1));
-				if (n > 0 && rand() < 0.1) delete a[int(n)];
-				if (rand() < 0.04) a[n + 20 + int(5000)] = primitive();
 				return made(a);
 			}
 			case 3:
@@ -299,7 +305,6 @@ function same(a, b) {
 		switch (tag) {
 			case 'Array': {
 				if (a.length !== b.length) bad('length');
-				// by key rather than by index, so holes count and sparse arrays stay cheap
 				const ka = Object.keys(a),
 					kb = Object.keys(b);
 				if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) bad('array keys');
@@ -541,7 +546,6 @@ describe('randomised round trips', () => {
 			'"$R5"',
 			'"$R999"',
 			'"$u"',
-			'"$h"',
 			'"$N"',
 			'"$D5"',
 			'"$n7"',
@@ -551,9 +555,9 @@ describe('randomised round trips', () => {
 			'"$#Object"',
 			'"$#null"',
 			'"$#Uint8Array"',
-			'"$S"',
+			'"$:SparseArray"',
 			'"$BAAAA"',
-			'"$Xg/a"',
+			'"$:RegExp"',
 			'"__proto__"',
 			'[',
 			']',
