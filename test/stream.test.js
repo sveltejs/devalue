@@ -64,10 +64,9 @@ test.each([
 		}
 	},
 	{
-		name: 'sparse + null-proto',
+		name: 'array + null-proto',
 		make: ({ later }) => {
-			const a = Array(5);
-			a[3] = 'x';
+			const a = [1, 'x'];
 			return { p: later(Object.assign(Object.create(null), { a })) };
 		}
 	},
@@ -184,9 +183,7 @@ function build_matrix_case(seed, later) {
 	const shared = nodes[Math.floor(random() * nodes.length)];
 	const distinct = { index: shared.index, label: shared.label, next: shared.next };
 	const null_object = Object.assign(Object.create(null), { kind: 'null', shared, distinct });
-	const sparse = Array(7);
-	sparse[1] = shared;
-	sparse[4] = null_object;
+	const list = [shared, null_object, shared];
 	const buffer = new ArrayBuffer(12);
 	const bytes = new Uint8Array(buffer);
 	for (let i = 0; i < bytes.length; i += 1) bytes[i] = (seed * 17 + i * 29) & 255;
@@ -196,7 +193,7 @@ function build_matrix_case(seed, later) {
 		shuffle(
 			[
 				[shared, view],
-				[null_object, sparse],
+				[null_object, list],
 				[distinct, buffer]
 			],
 			random
@@ -224,7 +221,7 @@ function build_matrix_case(seed, later) {
 			['shared', shared],
 			['distinct', distinct],
 			['null_object', null_object],
-			['sparse', sparse],
+			['list', list],
 			['map', map],
 			['set', set],
 			['buffer', buffer],
@@ -295,6 +292,40 @@ test('calls the replacer once per identity, even after a failed outcome', async 
 	expect(await root.p2).toEqual({ value: 42 });
 	expect(transformError).toHaveBeenCalledOnce();
 	expect((await stream.tail.next()).done).toBe(true);
+});
+
+test('writes two-stage replacements in the head and the tail', async () => {
+	class Node {
+		/** @param {string} name */
+		constructor(name) {
+			this.name = name;
+			/** @type {Node | null} */
+			this.next = null;
+		}
+	}
+
+	const a = new Node('a');
+	a.next = a;
+	const b = new Node('b');
+	b.next = b;
+
+	const stream = unevalStream(
+		{ a, later: Promise.resolve({ a, b }) },
+		(value, js) =>
+			value instanceof Node && {
+				create: js`new Node(${value.name})`,
+				fill: (self) => js`${self}.next=${value.next}`
+			}
+	);
+	const c = client({ Node });
+	const root = c.head(stream.head);
+	for await (const block of stream.tail) c.block(block);
+
+	expect(root.a).toBeInstanceOf(Node);
+	expect(root.a.next).toBe(root.a);
+	const later = await root.later;
+	expect(later.a).toBe(root.a);
+	expect(later.b.next).toBe(later.b);
 });
 
 test('head is deterministic regardless of settlement timing', () => {

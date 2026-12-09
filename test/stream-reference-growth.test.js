@@ -276,29 +276,27 @@ test('successful aliases in one block survive a later failing settlement', async
 	}
 });
 
-test('forced anchors preserve cycles, sparse arrays and binary sharing without pooled bytes', async () => {
+test('forced anchors preserve cycles and binary sharing without pooled bytes', async () => {
 	const buffer = new ArrayBuffer(16);
 	new Uint8Array(buffer).set([1, 2, 3, 4]);
 	const pooled = Buffer.allocUnsafe(3);
 	pooled.set([7, 8, 9]);
-	const sparse = [];
-	sparse.length = 0xffffffff;
-	sparse[4000000000] = { value: 1 };
+	const list = [{ value: 1 }];
 	const data = {
 		buffer,
 		view: new Uint16Array(buffer, 2, 3),
 		other: new Uint8Array(buffer, 1, 5),
 		data_view: new DataView(buffer, 3, 5),
 		pooled,
-		sparse,
+		list,
 		set: new Set(),
 		map: new Map()
 	};
 	data.self = data;
 	data.set.add(data);
-	data.map.set(data, sparse);
+	data.map.set(data, list);
 	const key = '<'.repeat(24);
-	const value = { [key]: data, outcome: Promise.resolve([data, buffer, data.view, sparse]) };
+	const value = { [key]: data, outcome: Promise.resolve([data, buffer, data.view, list]) };
 	const stream = unevalStream(value);
 	const c = client();
 	const root = c.head(stream.head);

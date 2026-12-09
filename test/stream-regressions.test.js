@@ -70,13 +70,6 @@ async function roundtrip(value, mode, replacer, globals) {
 	return { restored: mode === 'head' ? root : await root, source: head + blocks.join('') };
 }
 
-class Box {
-	/** @param {unknown} value */
-	constructor(value) {
-		this.value = value;
-	}
-}
-
 test.each(
 	['head', 'tail'].flatMap((mode) =>
 		[
@@ -100,36 +93,20 @@ test.each(
 	}
 });
 
-test.each(
-	['head', 'tail'].flatMap((mode) =>
-		['inline', 'shared', 'cyclic', 'holes', 'custom-cycle'].map((kind) => ({
-			mode: /** @type {'head' | 'tail'} */ (mode),
-			kind
-		}))
-	)
-)('$mode: $kind sparse arrays avoid eager allocation', async ({ mode, kind }) => {
-	// eager allocation would need ~20GB; parse creates dictionary-mode arrays
-	const length = 1_000_000;
-	const arrays = Array.from({ length: 2500 }, () => parse(`[[-7,${length},0,1],42]`));
-	for (const array of arrays) {
-		if (kind === 'holes') delete array[0];
-		else
-			array[1] = kind === 'cyclic' ? array : kind === 'custom-cycle' ? new Box(array) : undefined;
-	}
-	const value = kind === 'shared' ? [arrays, arrays.slice()] : arrays;
-	const { restored } = await roundtrip(
-		value,
-		mode,
-		(v, js) => (v instanceof Box ? js`new Box(${v.value})` : undefined),
-		{ Box }
-	);
-	const result = kind === 'shared' ? restored[0] : restored;
-	for (const i of [0, arrays.length - 1]) {
-		expect(result[i].length).toBe(length);
-		expect(Object.getOwnPropertyNames(result[i])).toEqual(
-			kind === 'holes' ? ['length'] : ['0', '1', 'length']
-		);
-	}
+test('sparse arrays are rejected in the head and the tail', async () => {
+	expect(() => unevalStream({ a: [1, , 3] })).toThrow('Cannot stringify a sparse array');
+
+	/** @type {any[]} */
+	const errors = [];
+	const stream = unevalStream({ p: Promise.resolve([1, , 3]) }, undefined, {
+		transformError: (error) => (errors.push(error), error)
+	});
+	const c = client();
+	const root = c.head(stream.head);
+	for await (const block of stream.tail) c.block(block);
+
+	await expect(root.p).rejects.toBeDefined();
+	expect(errors.map((error) => error.message)).toEqual(['Cannot stringify a sparse array']);
 });
 
 test.each([{ mode: /** @type {const} */ ('head') }, { mode: /** @type {const} */ ('tail') }])(

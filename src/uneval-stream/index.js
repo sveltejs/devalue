@@ -1,5 +1,6 @@
 /**
  * @import { SessionFlushResult, SessionOptions, UnevalReplacer, UnevalStreamOptions, UnevalStreamResult } from '../types.js';
+ * @import { Replacement } from '../utils.js';
  */
 import { js, JavaScriptSource } from '../javascript-source.js';
 import { analyze } from '../uneval.js';
@@ -218,7 +219,7 @@ export class Session {
 
 	/**
 	 * Replacer results retained until termination, so each object is seen once
-	 * @type {Map<object, JavaScriptSource | null>}
+	 * @type {Map<object, Replacement | null>}
 	 */
 	#replacer_cache = new Map();
 
