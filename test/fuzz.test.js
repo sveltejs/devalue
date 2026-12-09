@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
+	flatten,
+	flattenAsync,
 	parse,
 	stringify,
 	stringifyAsync,
@@ -7,7 +9,7 @@ import {
 	regexpReducer,
 	regexpReviver
 } from '../src/index.js';
-import { get_type } from '../src/utils.js';
+import { escape_json, get_type } from '../src/utils.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
 
@@ -449,6 +451,10 @@ describe('randomised round trips', () => {
 				JSON.parse(json);
 				expect(/[<\u2028\u2029]/.test(json)).toBe(false);
 				expect(stringify(value, reducers, { operations: {} })).toBe(json);
+				expect(escape_json(JSON.stringify(flatten(value, reducers)))).toBe(json);
+				expect(escape_json(JSON.stringify(flatten(value, reducers, { operations: {} })))).toBe(
+					json
+				);
 
 				same(value, parse(json, revivers));
 
@@ -476,6 +482,7 @@ describe('randomised round trips', () => {
 				const tree = stringify(value, reducers, strict);
 				expect(has_reference(tree)).toBe(false);
 				expect(stringify(value, reducers, { ...strict, operations: {} })).toBe(tree);
+				expect(escape_json(JSON.stringify(flatten(value, reducers, strict)))).toBe(tree);
 
 				const result = parse(tree, revivers, strict);
 				if (!mode.share) same(value, result);
@@ -510,6 +517,7 @@ describe('randomised round trips', () => {
 				JSON.parse(json);
 				expect(/[<\u2028\u2029]/.test(json)).toBe(false);
 				expect(await stringifyAsync(make(), reducers, { operations: {} })).toBe(json);
+				expect(escape_json(JSON.stringify(await flattenAsync(make(), reducers)))).toBe(json);
 
 				// with no promise in it, it is what stringify writes
 				if (!json.startsWith('["$A",')) expect(json).toBe(stringify(expected, reducers));
@@ -530,6 +538,9 @@ describe('randomised round trips', () => {
 				const tree = await stringifyAsync(make(), reducers, strict);
 				expect(has_reference(tree)).toBe(false);
 				expect(await stringifyAsync(make(), reducers, { ...strict, operations: {} })).toBe(tree);
+				expect(escape_json(JSON.stringify(await flattenAsync(make(), reducers, strict)))).toBe(
+					tree
+				);
 
 				const result = await settle(parse(tree, revivers, strict));
 				if (!mode.share) same(expected, result);

@@ -88,6 +88,43 @@ export async function stringifyAsync(value, reducers, options) {
 }
 
 /**
+ * Flatten a value into a JSON-compatible value, which can be put inside
+ * something larger and passed to `JSON.stringify`. Pass it to `unflatten` to
+ * recreate the value. Parts that need no change are not copied, so don't
+ * change `value` until the result has been serialized
+ * @param {any} value
+ * @param {Record<string, (value: any) => any>} [reducers]
+ * @param {StringifyOptions} [options]
+ * @returns {unknown}
+ */
+export function flatten(value, reducers, options) {
+	const w = writer(value, reducers, options, false, true);
+	w.write(value, 0, null);
+
+	return w.finish();
+}
+
+/**
+ * Flatten a value that may hold promises into a JSON-compatible value, which
+ * can be put inside something larger and passed to `JSON.stringify`. Pass it
+ * to `unflatten` to recreate the value, with a promise wherever it had one.
+ * Parts that need no change are not copied, so don't change `value` until the
+ * returned promise resolves and the result has been serialized
+ * @param {any} value
+ * @param {Record<string, (value: any) => any>} [reducers]
+ * @param {StringifyOptions} [options]
+ * @returns {Promise<unknown>}
+ */
+export async function flattenAsync(value, reducers, options) {
+	const w = writer(value, reducers, options, true, true);
+	w.write(value, 0, null);
+
+	await w.settled();
+
+	return w.finish();
+}
+
+/**
  * Walks a value and builds what `JSON.stringify` will be given: the value
  * itself where nothing has to change, and otherwise a copy with marked
  * values swapped in.
@@ -95,8 +132,9 @@ export async function stringifyAsync(value, reducers, options) {
  * @param {Record<string, (value: any) => any> | undefined} reducers
  * @param {StringifyOptions | undefined} options
  * @param {boolean} async whether a promise is written, rather than an error
+ * @param {boolean} [flat] whether the result is the value itself, rather than text
  */
-function writer(value, reducers, options, async) {
+function writer(value, reducers, options, async, flat = false) {
 	const ops = merge_operations(defaults, options?.operations);
 	const references = options?.allowReferences ?? true;
 
@@ -121,9 +159,10 @@ function writer(value, reducers, options, async) {
 	let count = 0;
 
 	// one entry for each root that has been written, in the order they were:
-	// the main root, then what each promise resolved to. for each, its text and
-	// the number of its promise (0 for the main root)
-	/** @type {Array<{ text: string, id: number }>} */
+	// the main root, then what each promise resolved to. for each, its text (or
+	// for `flatten`, what `JSON.stringify` would be given) and the number of its
+	// promise (0 for the main root)
+	/** @type {Array<{ out: any, id: number }>} */
 	const roots = [];
 
 	// the promises found so far, and how many have yet to settle
@@ -316,17 +355,18 @@ function writer(value, reducers, options, async) {
 		stack.length = 0;
 		if (ancestors !== null) for (let i = 0; i < ancestors.length; i += 1) stack.push(ancestors[i]);
 
-		/** @type {string} */
-		let text;
+		/** @type {any} */
+		let out;
 
 		try {
-			// turned into text straight away, so that nothing is read again later
-			text = JSON.stringify(w(thing));
+			// turned into text straight away, so that nothing is read again later.
+			// `flatten` leaves that to whoever calls `JSON.stringify` on the result
+			out = flat ? w(thing) : JSON.stringify(w(thing));
 		} catch (e) {
 			throw fail(e);
 		}
 
-		roots.push({ text: splice(text), id });
+		roots.push({ out: flat ? out : splice(out), id });
 	}
 
 	/** Resolves when every promise found has settled and been written */
@@ -615,7 +655,10 @@ function writer(value, reducers, options, async) {
 				}
 
 				case 'ArrayBuffer':
-					out = '$B-' + (base64.push('$B' + encode64(ops.toArrayBuffer(thing))) - 1);
+					// `flatten` has no text to splice into, so it is given the base64 text
+					out = flat
+						? '$B' + encode64(ops.toArrayBuffer(thing))
+						: '$B-' + (base64.push('$B' + encode64(ops.toArrayBuffer(thing))) - 1);
 					break;
 
 				default: {
@@ -657,11 +700,19 @@ function writer(value, reducers, options, async) {
 	}
 
 	function finish() {
-		let out = roots[0].text;
+		if (flat) {
+			if (roots.length === 1) return roots[0].out;
+
+			const out = ['$A', roots[0].out];
+			for (let i = 1; i < roots.length; i += 1) out.push(roots[i].id, roots[i].out);
+			return out;
+		}
+
+		let out = roots[0].out;
 
 		if (roots.length > 1) {
 			out = '["$A",' + out;
-			for (let i = 1; i < roots.length; i += 1) out += ',' + roots[i].id + ',' + roots[i].text;
+			for (let i = 1; i < roots.length; i += 1) out += ',' + roots[i].id + ',' + roots[i].out;
 			out += ']';
 		}
 

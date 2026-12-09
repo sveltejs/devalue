@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as vm from 'vm';
 import { describe, test, expect } from 'vitest';
 import {
+	flatten,
 	uneval,
 	unflatten,
 	parse,
@@ -11,6 +12,7 @@ import {
 	regexpReducer,
 	regexpReviver
 } from '../src/index.js';
+import { escape_json } from '../src/utils.js';
 import { settle } from './settle.js';
 import { through_operations } from './through-operations.js';
 
@@ -1681,6 +1683,13 @@ describe('uneval: custom source', () => {
 		expect(() =>
 			uneval(new Date(), (value, js) => (value instanceof Date ? invoke(js) : undefined))
 		).toThrow(/^`js` must be used as a tagged template, but was called as a regular function$/);
+	});
+});
+
+// flatten gives what stringify writes, before it is turned into text
+describe.each(Object.entries(fixtures))('flatten: %s', (_name, tests) => {
+	test.each(tests.map((t) => [t.name, t]))('%s', (_name, t) => {
+		expect(escape_json(JSON.stringify(flatten(t.value, t.reducers)))).toBe(t.json);
 	});
 });
 

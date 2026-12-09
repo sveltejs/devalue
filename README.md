@@ -107,21 +107,28 @@ A promise goes in and a promise comes out: wherever the value held a promise, th
 
 `stringifyAsync` attaches to each promise as soon as it finds it, so one that rejects while another is still pending is not left unhandled. Promises inside what another promise resolved to are found when that promise settles. It rejects with the first failure it sees, whether that is a promise that rejects or a value that cannot be serialized. Everything that is not behind a promise is read straight away, and what a promise resolved to is read when it settles, so changing the value afterwards has no effect on the output.
 
-### `unflatten`
+### `flatten` and `unflatten`
 
-In the case where devalued data is one part of a larger JSON string, `unflatten` allows you to revive just the bit you need:
+When devalued data is one part of a larger JSON document, use `flatten`. It turns your value into plain JSON-compatible data, with dates, Maps, repeated references and so on encoded the same way `stringify` encodes them. You can then put it inside a larger object and serialize the whole thing with `JSON.stringify`, or pass it to something like `Response.json`. On the other side, `unflatten` turns it back into the original value:
 
 ```js
 import * as devalue from 'devalue';
 
-const input = { message: 'hello' };
-const json = `{
-  "type": "data",
-  "data": ${devalue.stringify(input)}
-}`;
+const input = { message: 'hello', when: new Date(0) };
+const json = JSON.stringify({
+  type: 'data',
+  data: devalue.flatten(input) // { message: 'hello', when: '$D0' }
+});
 
-const data = devalue.unflatten(JSON.parse(json).data); // { message: 'hello' }
+const data = devalue.unflatten(JSON.parse(json).data); // { message: 'hello', when: Date }
 ```
+
+`flatten` takes the same reducers and options as `stringify`, and `flattenAsync` does what `stringifyAsync` does. A few things to know:
+
+- **The result isn't a copy.** Parts of the value that need no change are returned as they are, and plain data is returned as itself. Don't change the value until the result has been turned into text. With `flattenAsync`, that includes while it is pending.
+- **Nothing is escaped for HTML.** `stringify` escapes `<`, U+2028 and U+2029 so its output can go straight into a `<script>`. If you put the result of `flatten` into HTML, that escaping is up to you.
+- **Keep key order.** References count values in the order they appear, so the result has to be written with its keys in order, as `JSON.stringify` does. A serializer that sorts keys breaks them.
+- **Large buffers are faster through `stringify`.** It splices their base64 text in after `JSON.stringify` has run, where `flatten` has to leave it for `JSON.stringify` to scan.
 
 ### Binary data
 
