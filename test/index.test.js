@@ -1600,7 +1600,7 @@ describe('uneval: custom source', () => {
 
 			const source = uneval(value, (item, js) =>
 				item instanceof Atomic
-					? { create: js`new Atomic()`, fill: js`${item}.other=${item.other}` }
+					? { create: js`new Atomic()`, fill: (self) => js`${self}.other=${item.other}` }
 					: undefined
 			);
 			const result = vm.runInNewContext(source, { Atomic });
@@ -1622,7 +1622,7 @@ describe('uneval: custom source', () => {
 		const replacer = (value, js) =>
 			value instanceof Node && {
 				create: js`new Node(${value.name})`,
-				fill: js`${value}.next=${value.next}`
+				fill: (self) => js`${self}.next=${value.next}`
 			};
 
 		const run = (value) => vm.runInNewContext(uneval(value, replacer), { Node });
@@ -1693,7 +1693,7 @@ describe('uneval: custom source', () => {
 				(value, js) =>
 					value instanceof Node && {
 						create: js`(() => { const a = new Node(); return a; })()`,
-						fill: js`${value}.next=${value.next}`
+						fill: (self) => js`${self}.next=${value.next}`
 					}
 			);
 			expect(source).not.toContain('let a=');
@@ -1724,7 +1724,7 @@ describe('uneval: custom source', () => {
 				uneval(
 					node,
 					(value, js) =>
-						value instanceof Node && { create: js`new Node(${value.next})`, fill: js`` }
+						value instanceof Node && { create: js`new Node(${value.next})`, fill: () => js`` }
 				)
 			);
 			expect(error).toBeInstanceOf(DevalueError);
@@ -1734,15 +1734,35 @@ describe('uneval: custom source', () => {
 		});
 
 		test.each([
-			{ name: 'create is not a fragment', result: (js) => ({ create: 'new Node()', fill: js`` }) },
-			{ name: 'fill is not a fragment', result: (js) => ({ create: js`new Node()`, fill: '' }) },
-			{ name: 'fill is missing', result: (js) => ({ create: js`new Node()` }) }
+			{
+				name: 'create is not a fragment',
+				result: (js) => ({ create: 'new Node()', fill: () => js`` })
+			},
+			{
+				name: 'fill does not return a fragment',
+				result: (js) => ({ create: js`new Node()`, fill: () => '' })
+			}
 		])('rejects a two-stage result where $name', ({ result }) => {
 			const error = catch_error(() =>
 				uneval(new Node(), (value, js) => (value instanceof Node ? result(js) : undefined))
 			);
 			expect(error).toBeInstanceOf(TypeError);
 			expect(error.message).toBe('Invalid JavaScript fragment');
+		});
+
+		test('fill can still interpolate the value itself', () => {
+			const node = new Node('a');
+			node.next = node;
+
+			const source = uneval(
+				node,
+				(value, js) =>
+					value instanceof Node && {
+						create: js`new Node(${value.name})`,
+						fill: () => js`${value}.next=${value.next}`
+					}
+			);
+			expect(source).toBe(uneval(node, replacer));
 		});
 	});
 	test.each([undefined, null, false])('accepts documented fallback %s', (fallback) => {

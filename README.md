@@ -204,14 +204,14 @@ The replacer must return a source created with the supplied `js` tag, or `undefi
 
 Note that any variables referenced in the resulting JavaScript (like `Vector` in the example above) must be in scope when it runs.
 
-A replacement written as one expression can't refer to the value it makes, so `uneval` throws for a custom value that contains itself, directly or through other custom values. (A cycle that goes through a plain object, array, `Map` or `Set` works either way.) For those types, return `{ create, fill }`. `create` is an expression that makes the value, and `fill` is a statement that completes it, run straight after. Inside `fill`, interpolating the value itself refers to the value `create` made:
+A replacement written as one expression can't refer to the value it makes, so `uneval` throws for a custom value that contains itself, directly or through other custom values. (A cycle that goes through a plain object, array, `Map` or `Set` works either way.) For those types, return `{ create, fill }`. `create` is an expression that makes the value. `fill` is a function that is given `self`, a reference to the value `create` made, and returns a statement that completes it, run straight after:
 
 ```js
 devalue.uneval(node, (value, js) => {
   if (value instanceof Node) {
     return {
       create: js`new Node(${value.name})`,
-      fill: js`${value}.next = ${value.next}`
+      fill: (self) => js`${self}.next = ${value.next}`
     };
   }
 }); // `(function(){let a=new Node("a");a.next = a;return a}())`

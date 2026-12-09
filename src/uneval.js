@@ -105,7 +105,8 @@ export function uneval(value, replacer) {
 						'create' in fragment
 					) {
 						const create = JavaScriptSource.from(fragment.create);
-						const fill = JavaScriptSource.from(fragment.fill);
+						// self renders as the variable that holds what create made
+						const fill = JavaScriptSource.from(fragment.fill(js`${thing}`));
 
 						// always declared so fill can refer to it by name
 						if (!names.has(thing)) names.set(thing, '');

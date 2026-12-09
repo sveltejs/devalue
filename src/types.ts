@@ -82,11 +82,11 @@ export type UnevalReplacer = (
 ) => JavaScriptFragment | TwoStageReplacement | false | null | void;
 
 /**
- * create makes the value without referring to it, fill completes it and can interpolate the value itself
+ * create makes the value without referring to it, fill is given a reference to that value and completes it
  */
 export interface TwoStageReplacement {
 	create: JavaScriptFragment;
-	fill: JavaScriptFragment;
+	fill: (self: JavaScriptFragment) => JavaScriptFragment;
 }
 
 /**
