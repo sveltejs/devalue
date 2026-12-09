@@ -1,11 +1,40 @@
 # devalue changelog
 
+## 7.0.0
+
+### Major Changes
+
+- a0c3fa4: breaking: `stringifyAsync` no longer elides promises
+- 1f0bd8a: breaking: regular expressions are no longer supported by default. `uneval`, `stringify` and `stringifyAsync` throw on one, and the `regExpInfo` and `fromRegExpInfo` operations are removed. To support them, use the exported `regexpReplacer`, `regexpReducer` and `regexpReviver`
+- 1f0bd8a: breaking: sparse arrays (arrays with holes) are no longer supported. `uneval`, `stringify` and `stringifyAsync` throw on one, and the `indicesOf` and `createSparseArray` operations and the `filterArrayIndices` export are removed
+- a0c3fa4: breaking: a reviver named after a built-in type, such as `Map` or `Date`, no longer takes that type over. Built-in types are always read as themselves, and a reviver is only given values of its own custom type
+- a0c3fa4: breaking: the `toISOString` and `fromISOString` operations are replaced by `timeOf(date)`, which returns the time in milliseconds, and `fromTime(time)`, which creates a `Date` from it
+- a0c3fa4: breaking: reducers passed to `stringify` and `stringifyAsync` are only called on objects and functions. Strings, numbers, booleans, BigInts, `null` and `undefined` are always written as themselves
+- a0c3fa4: breaking: `stringify` and `stringifyAsync` can read a property of the value more than once
+- a0c3fa4: breaking: `uneval`, `stringify` and `stringifyAsync` skip an object's symbol keys, as `JSON.stringify` does, instead of throwing `Cannot stringify POJOs with symbolic keys`
+- a0c3fa4: breaking: `stringify` and `stringifyAsync` write a new format, which is faster to write and to parse and compresses better. Payloads written by earlier versions can no longer be parsed
+- a0c3fa4: breaking: a reviver is called once, with its whole payload. A custom value whose payload refers back to the value itself now throws `Invalid circular reference`, where before its reviver was called early with the payload so far and then again. For types whose values can contain themselves, pass a two-stage reviver, `{ create, fill }`: `create` makes the value before its payload is read, and `fill` is given the value and the whole payload
+
+### Minor Changes
+
+- a0c3fa4: feat: `stringifyAsync` rejects with the first failure it sees, without waiting for promises that come before it in the value
+- 0a92e80: feat: add `flatten` and `flattenAsync`, which give what `stringify` and `stringifyAsync` would write as a value that can go inside a larger JSON document, to be read back with `unflatten`
+- a0c3fa4: feat: `ParseOperations` gains `createPromise`, which creates each promise a parsed value holds, and `isThenable`, which says whether what a promise resolved to is a thenable, so that custom operations control both
+- a0c3fa4: feat: add an `allowReferences` option to `parse`, `unflatten`, `stringify` and `stringifyAsync`. Setting it to `false` rules out repeated and cyclical references
+- 6239bdb: feat: an `uneval` replacer can return `{ create, fill }` to write a custom value that contains itself
+
+### Patch Changes
+
+- 6239bdb: fix: `uneval` throws a `DevalueError` instead of overflowing the stack when a custom value refers to itself through its replacement
+
 ## 6.0.4
+
 ### Patch Changes
 
 - 7c3ef2e: fix: fall back when `String.prototype.isWellFormed` is unavailable (Node 18, Chrome < 111)
 
 ## 6.0.3
+
 ### Patch Changes
 
 - 5cd712a: perf: use native `JSON.stringify` for strings that need escaping, instead of a per-character loop
@@ -13,11 +42,13 @@
 - c411e5e: fix: use explicit `.js` extension in type imports for `nodenext` compatibility
 
 ## 6.0.2
+
 ### Patch Changes
 
 - 12ad9d6: chore: remove dts-buddy
 
 ## 6.0.1
+
 ### Patch Changes
 
 - c13cf6a: fix: populate `error.path` for values reached through a promise in `stringifyAsync`
@@ -28,6 +59,7 @@
 - 9e44253: Fix `uneval` for typed array views whose backing buffer ends with a partial element
 
 ## 6.0.0
+
 ### Major Changes
 
 - afb3cb4: breaking: use tagged template `js` for uneval replacers instead of nested `uneval`
@@ -42,11 +74,13 @@
 - ac295fb: fix: escape unpaired surrogates so uneval/stringify output survives UTF-8 transport
 
 ## 5.9.4
+
 ### Patch Changes
 
 - 067b125: perf: annotate module-level `Object.freeze` calls as pure so unused operation tables tree-shake
 
 ## 5.9.3
+
 ### Patch Changes
 
 - 6861dbb: fix: avoid scanning sparse array holes in `uneval` traversal and shared-array population
@@ -58,11 +92,13 @@
 - 46dc877: fix: serialize only the visible bytes of Node Buffers in `stringify`, `stringifyAsync` and `uneval`, preventing disclosure of unrelated data from their shared allocation pool
 
 ## 5.9.2
+
 ### Patch Changes
 
 - 8b2a456: fix: reject out-of-bounds indices
 
 ## 5.9.1
+
 ### Patch Changes
 
 - 39457ce: fix: `uneval` emits valid JS for graphs with more than 65534 repeated references
@@ -70,6 +106,7 @@
 - 376b65c: fix: preserve `-0` in float typed arrays in `uneval`
 
 ## 5.9.0
+
 ### Minor Changes
 
 - 07d6a38: feat: export `filterArrayIndices`, the array-index filtering used by the `indicesOf` stringify operation, so custom operations can reuse it instead of reimplementing it
@@ -77,6 +114,7 @@
 - 5b53532: feat: add pluggable `operations` option to `stringify`/`stringifyAsync`, allowing customization of how values are introspected during serialization (e.g. side-effect-free or foreign-runtime serialization)
 
 ## 5.8.2
+
 ### Patch Changes
 
 - 48cc81f: fix: serialize DataView subviews with the correct byte offset and length
@@ -89,21 +127,25 @@
 - 06129ad: fix: do not grow sparse arrays by one slot in uneval
 
 ## 5.8.1
+
 ### Patch Changes
 
 - 206ca67: fix: force sparse arrays to allocate sparsely
 
 ## 5.8.0
+
 ### Minor Changes
 
 - c5115b0: feat: add `stringifyAsync` for async serialization
 
 ## 5.7.1
+
 ### Patch Changes
 
 - 8becc7c: fix: handle regexes consistently in uneval's value and reference formats
 
 ## 5.7.0
+
 ### Minor Changes
 
 - df2e284: feat: use native alternatives to encode/decode base64
