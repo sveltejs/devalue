@@ -1,16 +1,29 @@
+/** @import { ParseOperations, ParseOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
 import { decode64 } from './base64.js';
 import {
-	HOLE,
-	NAN,
-	NEGATIVE_INFINITY,
-	NEGATIVE_ZERO,
-	POSITIVE_INFINITY,
-	SPARSE,
-	UNDEFINED
+	COLON,
+	DOLLAR,
+	HASH,
+	MIN_SHARED_STRING,
+	TEMPORAL_TYPES,
+	VIEW_TYPES,
+	ZERO
 } from './constants.js';
-import { default_parse_operations, merge_operations } from './operations.js';
-import { is_valid_array_index, is_valid_array_len } from './utils.js';
+import { default_parse_operations as defaults, merge_operations } from './operations.js';
+import { digits, is_valid_array_index, is_valid_array_len } from './utils.js';
 
+// see stringify.js for a description of the output
+
+const PROTO = 'Cannot parse an object with a `__proto__` property';
+const REPEATED = 'Cannot parse a repeated reference when `allowReferences` is `false`';
+
+// holds the number of a value that is still being read, such as a custom value
+// whose reviver hasn't returned yet. a reference to it is a cycle with nothing
+// to refer to yet, which is an error. a two-stage reviver puts its value in
+// the slot before its payload is read, so it never leaves this there
+const PENDING = {};
+
+/** @returns {never} */
 function invalid() {
 	throw new Error('Invalid input');
 }
@@ -18,295 +31,521 @@ function invalid() {
 /**
  * Revive a value serialized with `devalue.stringify`
  * @param {string} serialized
- * @param {Record<string, (value: any) => any>} [revivers]
- * @param {import('./types.js').ParseOptions} [options]
+ * @param {Record<string, Reviver>} [revivers]
+ * @param {ParseOptions} [options]
  */
 export function parse(serialized, revivers, options) {
-	return unflatten(JSON.parse(serialized), revivers, options);
+	return revive(JSON.parse(serialized), revivers, options, false);
 }
 
 /**
- * Revive a value flattened with `devalue.stringify`
- * @param {number | any[]} parsed
- * @param {Record<string, (value: any) => any>} [revivers]
- * @param {import('./types.js').ParseOptions} [options]
+ * Revive a value that was serialized with `devalue.stringify` and has
+ * already been through `JSON.parse`.
+ * @param {any} parsed
+ * @param {Record<string, Reviver>} [revivers]
+ * @param {ParseOptions} [options]
  */
 export function unflatten(parsed, revivers, options) {
-	/** @type {import('./types.js').ParseOperations} */
-	const ops = merge_operations(default_parse_operations, options?.operations);
+	return revive(parsed, revivers, options, true);
+}
 
-	if (typeof parsed === 'number') return hydrate(parsed, true);
+/**
+ * @param {any} payload
+ * @param {Record<string, Reviver> | undefined} revivers
+ * @param {ParseOptions | undefined} options
+ * @param {boolean} copy whether to copy containers. If `false`, `revive` may modify `payload` or any of its children
+ */
+function revive(payload, revivers, options, copy) {
+	const strict = (options?.allowReferences ?? true) === false;
 
-	if (!Array.isArray(parsed) || parsed.length === 0) {
+	// a value with promises in it is ["$A", root, 2, result, 1, result, ...],
+	// where each result follows the number of the promise it belongs to
+	const sections = Array.isArray(payload) && payload[0] === '$A' ? payload : null;
+	if (sections !== null && sections.length % 2 !== 0) invalid();
+
+	/** @type {ParseOperations} */
+	const ops = merge_operations(defaults, options?.operations);
+
+	/*
+	 * if the operations for plain arrays and objects are the defaults, revive
+	 * them in place (or a copy of them, if `copy`) instead of rebuilding them
+	 */
+	const in_place =
+		ops.createArray === defaults.createArray &&
+		ops.createObject === defaults.createObject &&
+		ops.set === defaults.set &&
+		ops.fromPrimitive === defaults.fromPrimitive;
+
+	// every value given a number so far, so `values[3]` is what "$R3" means:
+	// the fourth value that was given a number. Which values get one is
+	// described at the top of stringify.js. They are counted across the whole
+	// output, so what a promise resolved to can refer to a value in the main
+	// root, or in a result that comes before it. null when `allowReferences` is
+	// `false`, since nothing can then be referred to
+	/** @type {any[] | null} */
+	const values = strict ? null : [];
+
+	// one entry for each promise, by its number in "$P3". `placed` is whether
+	// the promise has been put into the value, and `settled` whether it has
+	// been resolved with its result. one that never settles is an error, since
+	// whoever awaits it would wait forever. created when the first one is met
+	/** @typedef {{ promise: any, resolve: (value: any) => void, placed: boolean, settled: boolean }} PromiseEntry */
+	// typed in full, so that the check at the end isn't narrowed to `null`
+	let promises = /** @type {Map<number, PromiseEntry> | null} */ (null);
+
+	// `for in` is faster than `Object.keys`, but it also visits enumerable keys
+	// that someone added to Object.prototype, so it is only used if there are none.
+	// Object.prototype pollution is the only way this could happen, as all
+	// objects we walk are either created by JSON.parse or our own object creation
+	// hooks.
+	let own_keys = false;
+	for (const _ in Object.prototype) {
+		own_keys = true;
+		break;
+	}
+
+	/**
+	 * @template T
+	 * @param {T} value
+	 */
+	function register(value) {
+		if (values !== null) values.push(value);
+		return value;
+	}
+
+	/** @param {string} s a string as the user wrote it */
+	function user_string(s) {
+		const value = ops.fromPrimitive(s);
+
+		if (values !== null && s.length >= MIN_SHARED_STRING) values.push(value);
+
+		return value;
+	}
+
+	/**
+	 * @param {string} s
+	 * @returns {any}
+	 */
+	function reference(s) {
+		if (values === null) throw new Error(REPEATED);
+
+		const n = digits(s, 2, s.length);
+		if (n === -1 || n >= values.length) invalid();
+
+		const value = values[n];
+		if (value === PENDING) throw new Error('Invalid circular reference');
+
+		return value;
+	}
+
+	/** @param {number} id */
+	function promise_entry(id) {
+		promises ??= new Map();
+		let entry = promises.get(id);
+
+		if (entry === undefined) {
+			entry = { ...ops.createPromise(), placed: false, settled: false };
+			promises.set(id, entry);
+		}
+
+		return entry;
+	}
+
+	/**
+	 * `"$P3"`, the promise numbered 3
+	 * @param {string} s
+	 */
+	function promise(s) {
+		const id = digits(s, 2, s.length);
+		if (sections === null || id < 1) invalid();
+
+		const entry = promise_entry(id);
+
+		// the same promise in two places is the same value in two places
+		if (entry.placed && strict) throw new Error(REPEATED);
+		entry.placed = true;
+
+		return entry.promise;
+	}
+
+	/**
+	 * `"$u"` and the like, which are two characters and no more
+	 * @param {string} s
+	 * @param {any} value
+	 */
+	function constant(s, value) {
+		if (s.length !== 2) invalid();
+		return ops.fromPrimitive(value);
+	}
+
+	/**
+	 * @param {string} s
+	 * @returns {any}
+	 */
+	function string(s) {
+		if (s.charCodeAt(0) !== DOLLAR) return user_string(s);
+
+		switch (s.charCodeAt(1)) {
+			// $
+			case DOLLAR:
+				return user_string(s.slice(1));
+
+			// u N I i z
+			case 117:
+				return constant(s, undefined);
+			case 78:
+				return constant(s, NaN);
+			case 73:
+				return constant(s, Infinity);
+			case 105:
+				return constant(s, -Infinity);
+			case 122:
+				return constant(s, -0);
+
+			// n
+			case 110:
+				return ops.fromPrimitive(BigInt(s.slice(2)));
+
+			// R
+			case 82:
+				return reference(s);
+
+			// P
+			case 80:
+				return promise(s);
+
+			// D
+			case 68: {
+				// the time in milliseconds, or nothing for an invalid date
+				const negative = s.charCodeAt(2) === 45;
+				const n = digits(s, negative ? 3 : 2, s.length);
+				const time = n === -1 ? NaN : negative ? -n : n;
+				return register(ops.fromTime(time));
+			}
+
+			// X
+			case 88: {
+				const slash = s.indexOf('/', 2);
+				if (slash === -1) invalid();
+
+				const source = s.slice(slash + 1);
+				const flags = s.slice(2, slash);
+				return register(ops.fromRegExpInfo(source, flags || undefined));
+			}
+
+			// B
+			case 66:
+				return register(ops.fromArrayBuffer(decode64(s.slice(2))));
+
+			// U
+			case 85:
+				return register(ops.fromStringValue('URL', s.slice(2)));
+
+			// Q
+			case 81:
+				return register(ops.fromStringValue('URLSearchParams', s.slice(2)));
+
+			// T
+			case 84: {
+				const tag = TEMPORAL_TYPES[s.charCodeAt(2) - ZERO];
+				if (tag === undefined) invalid();
+				return register(ops.fromStringValue(/** @type {StringValueTag} */ (tag), s.slice(3)));
+			}
+		}
+
 		invalid();
 	}
 
-	const values = /** @type {any[]} */ (parsed);
-
-	const hydrated = Array(values.length);
-
 	/**
-	 * A set of values currently being hydrated with custom revivers,
-	 * used to detect invalid cyclical dependencies
-	 * @type {Set<number> | null}
-	 */
-	let hydrating = null;
-
-	/**
-	 * @param {number} index
+	 * @param {any} v
 	 * @returns {any}
 	 */
-	function get_raw(index) {
-		if (!is_valid_array_index(index) || index >= values.length) {
-			invalid();
-		}
-
-		return values[index];
+	function build(v) {
+		if (typeof v === 'string') return string(v);
+		if (v === null || typeof v !== 'object') return ops.fromPrimitive(v);
+		return Array.isArray(v) ? array(v) : object(v);
 	}
 
 	/**
-	 * @param {number} index
+	 * @param {any[]} v
 	 * @returns {any}
 	 */
-	function hydrate(index, standalone = false) {
-		if (index === UNDEFINED) return ops.fromPrimitive(undefined);
-		if (index === NAN) return ops.fromPrimitive(NaN);
-		if (index === POSITIVE_INFINITY) return ops.fromPrimitive(Infinity);
-		if (index === NEGATIVE_INFINITY) return ops.fromPrimitive(-Infinity);
-		if (index === NEGATIVE_ZERO) return ops.fromPrimitive(-0);
+	function array(v) {
+		const first = v[0];
 
-		if (standalone || typeof index !== 'number') {
-			invalid();
+		if (typeof first === 'string' && first.charCodeAt(0) === DOLLAR) {
+			if (first.charCodeAt(1) === COLON) return custom(v, first.slice(2));
+			if (first.charCodeAt(1) === HASH) return builtin(v, first.slice(2));
+			if (first === '$S') return sparse(v);
 		}
 
-		if (index in hydrated) return hydrated[index];
+		if (in_place) {
+			if (copy) v = v.slice();
+			if (values !== null) values.push(v);
 
-		if (index >= values.length) {
-			invalid();
+			// this is `field` written out for arrays: calling `field` for every
+			// element is measurably slower, by up to a third on Bun
+			for (let i = 0; i < v.length; i += 1) {
+				const child = v[i];
+
+				if (typeof child === 'string') {
+					if (child.charCodeAt(0) === DOLLAR) {
+						if (child === '$h') delete v[i];
+						else v[i] = string(child);
+					} else if (values !== null && child.length >= MIN_SHARED_STRING) {
+						values.push(child);
+					}
+				} else if (child !== null && typeof child === 'object') {
+					const revived = Array.isArray(child) ? array(child) : object(child);
+					if (revived !== child) v[i] = revived;
+				}
+			}
+
+			return v;
 		}
 
-		const value = values[index];
+		const out = register(ops.createArray(v.length));
 
-		if (!value || typeof value !== 'object') {
-			hydrated[index] = ops.fromPrimitive(value);
-		} else if (Array.isArray(value)) {
-			if (typeof value[0] === 'string') {
-				const type = value[0];
+		for (let i = 0; i < v.length; i += 1) {
+			const child = v[i];
+			if (child !== '$h') ops.set(out, i, build(child));
+		}
 
-				const reviver = revivers && Object.hasOwn(revivers, type) ? revivers[type] : undefined;
+		return out;
+	}
 
-				if (reviver) {
-					let i = value[1];
-					if (typeof i !== 'number') {
-						// if it's not a number, it was serialized by a builtin reviver
-						// so we need to munge it into the format expected by a custom reviver
-						i = values.push(value[1]) - 1;
-					}
+	/**
+	 * `["$S", length, index, value, ...]`
+	 * @param {any[]} v
+	 */
+	function sparse(v) {
+		const length = v[1];
 
-					// If the payload is already hydrated, its recursion has already
-					// terminated (e.g. a self-referential object cached itself before
-					// following its own back-reference), so revive it directly. Falling
-					// through to the `hydrating` guard here would wrongly reject a valid
-					// cycle. An actually infinite payload (e.g. `[["Custom", 0]]`) is never
-					// cached, so it still hits the guard below.
-					if (Object.hasOwn(hydrated, i)) {
-						return (hydrated[index] = reviver(hydrated[i]));
-					}
+		if (!is_valid_array_len(length)) invalid();
 
-					hydrating ??= new Set();
+		// `length` comes from the input rather than being bounded by it, so
+		// `createSparseArray` is responsible for not allocating storage
+		// proportional to it.
+		const out = register(ops.createSparseArray(length));
 
-					if (hydrating.has(i)) {
-						throw new Error('Invalid circular reference');
-					}
+		for (let i = 2; i < v.length; i += 2) {
+			// anything but an index, such as "__proto__", could set something
+			// other than an element
+			const index = v[i];
+			if (!is_valid_array_index(index)) invalid();
 
-					hydrating.add(i);
-					hydrated[index] = reviver(hydrate(i));
-					hydrating.delete(i);
+			ops.set(out, index, build(v[i + 1]));
+		}
 
-					return hydrated[index];
+		return out;
+	}
+
+	/**
+	 * @param {Record<string, any>} v
+	 * @returns {any}
+	 */
+	function object(v) {
+		if (in_place) {
+			// own enumerable properties only, whatever the prototype was
+			if (copy) v = { ...v };
+			if (values !== null) values.push(v);
+
+			if (own_keys) {
+				const names = Object.keys(v);
+				for (let i = 0; i < names.length; i += 1) field(v, names[i]);
+			} else {
+				for (const key in v) field(v, key);
+			}
+
+			return v;
+		}
+
+		return properties(register(ops.createObject()), v);
+	}
+
+	/**
+	 * Sets the properties of an object that is built through the operations
+	 * @param {any} out
+	 * @param {Record<string, any>} v
+	 */
+	function properties(out, v) {
+		for (const key of Object.keys(v)) {
+			if (key === '__proto__') throw new Error(PROTO);
+			ops.set(out, key, build(v[key]));
+		}
+
+		return out;
+	}
+
+	/**
+	 * Revives one property of an object, in place
+	 * @param {Record<string, any>} v
+	 * @param {string} key
+	 */
+	function field(v, key) {
+		if (key === '__proto__') throw new Error(PROTO);
+
+		const child = v[key];
+
+		if (typeof child === 'string') {
+			if (child.charCodeAt(0) === DOLLAR) {
+				v[key] = string(child);
+			} else if (values !== null && child.length >= MIN_SHARED_STRING) {
+				values.push(child);
+			}
+		} else if (child !== null && typeof child === 'object') {
+			const revived = Array.isArray(child) ? array(child) : object(child);
+			if (revived !== child) v[key] = revived;
+		}
+	}
+
+	/**
+	 * `["$#Name", ...]`, a built-in type
+	 * @param {any[]} v
+	 * @param {string} name
+	 */
+	function builtin(v, name) {
+		switch (name) {
+			case 'Map': {
+				// [key, value, key, value, ...]
+				const entries = v[1];
+				if (v.length !== 2 || !Array.isArray(entries) || entries.length % 2 !== 0) invalid();
+
+				const map = register(ops.createMap());
+
+				for (let i = 0; i < entries.length; i += 2) {
+					ops.addEntry(map, build(entries[i]), build(entries[i + 1]));
 				}
 
-				switch (type) {
-					case 'Date':
-						hydrated[index] = ops.fromISOString(value[1]);
-						break;
+				return map;
+			}
 
-					case 'Set':
-						const set = ops.createSet();
-						hydrated[index] = set;
-						for (let i = 1; i < value.length; i += 1) {
-							ops.addValue(set, hydrate(value[i]));
-						}
-						break;
+			case 'Set': {
+				const members = v[1];
+				if (v.length !== 2 || !Array.isArray(members)) invalid();
 
-					case 'Map':
-						const map = ops.createMap();
-						hydrated[index] = map;
-						for (let i = 1; i < value.length; i += 2) {
-							ops.addEntry(map, hydrate(value[i]), hydrate(value[i + 1]));
-						}
-						break;
+				const set = register(ops.createSet());
 
-					case 'RegExp':
-						hydrated[index] = ops.fromRegExpInfo(value[1], value[2]);
-						break;
+				for (let i = 0; i < members.length; i += 1) ops.addValue(set, build(members[i]));
 
-					case 'Object': {
-						const wrapped_index = value[1];
+				return set;
+			}
 
-						// Only a primitive can be boxed. The negative sentinels below are the
-						// ones `stringify` emits for boxed numbers; every other sentinel
-						// (`UNDEFINED`, `HOLE`, `SPARSE`) would box `undefined` into a plain
-						// `{}`, which is not a value `stringify` can produce.
-						const is_boxable_sentinel =
-							wrapped_index === NAN ||
-							wrapped_index === POSITIVE_INFINITY ||
-							wrapped_index === NEGATIVE_INFINITY ||
-							wrapped_index === NEGATIVE_ZERO;
+			case 'Object': {
+				if (v.length !== 2) invalid();
 
-						if (!is_boxable_sentinel) {
-							const wrapped = get_raw(wrapped_index);
+				// the box is numbered before the primitive inside it
+				const n = values === null ? -1 : values.push(PENDING) - 1;
+				const boxed = ops.box(build(v[1]));
+				if (values !== null) values[n] = boxed;
 
-							const is_bigint = Array.isArray(wrapped) && wrapped[0] === 'BigInt';
+				return boxed;
+			}
 
-							if ((wrapped === undefined || typeof wrapped === 'object') && !is_bigint) {
-								// avoid infinite recusion in case of malformed input
-								invalid();
-							}
-						}
+			case 'null': {
+				const raw = v[1];
 
-						hydrated[index] = ops.box(hydrate(wrapped_index));
-						break;
-					}
-
-					case 'BigInt':
-						hydrated[index] = ops.fromPrimitive(BigInt(value[1]));
-						break;
-
-					case 'null':
-						const obj = ops.createNullPrototypeObject();
-						hydrated[index] = obj;
-						for (let i = 1; i < value.length; i += 2) {
-							const key = value[i];
-							if (typeof key !== 'string') {
-								throw new Error('Cannot parse an object with a non-string key');
-							}
-
-							if (key === '__proto__') {
-								throw new Error('Cannot parse an object with a `__proto__` property');
-							}
-
-							ops.set(obj, key, hydrate(value[i + 1]));
-						}
-						break;
-
-					case 'Int8Array':
-					case 'Uint8Array':
-					case 'Uint8ClampedArray':
-					case 'Int16Array':
-					case 'Uint16Array':
-					case 'Float16Array':
-					case 'Int32Array':
-					case 'Uint32Array':
-					case 'Float32Array':
-					case 'Float64Array':
-					case 'BigInt64Array':
-					case 'BigUint64Array':
-					case 'DataView': {
-						const buffer_index = value[1];
-
-						const raw = get_raw(buffer_index);
-
-						if (!Array.isArray(raw) || raw[0] !== 'ArrayBuffer') {
-							// without this, if we receive malformed input we could
-							// end up trying to hydrate in a circle or allocate
-							// huge amounts of memory when we call `new TypedArrayConstructor(buffer)`
-							invalid();
-						}
-
-						const buffer = hydrate(buffer_index);
-
-						hydrated[index] = ops.fromViewInfo(type, buffer, value[2], value[3]);
-
-						break;
-					}
-
-					case 'ArrayBuffer': {
-						const base64 = value[1];
-						if (typeof base64 !== 'string') {
-							throw new Error('Invalid ArrayBuffer encoding');
-						}
-						hydrated[index] = ops.fromArrayBuffer(decode64(base64));
-						break;
-					}
-
-					case 'URL':
-					case 'URLSearchParams':
-					case 'Temporal.Duration':
-					case 'Temporal.Instant':
-					case 'Temporal.PlainDate':
-					case 'Temporal.PlainTime':
-					case 'Temporal.PlainDateTime':
-					case 'Temporal.PlainMonthDay':
-					case 'Temporal.PlainYearMonth':
-					case 'Temporal.ZonedDateTime': {
-						// the same tags `toStringValue` serializes on the stringify side
-						hydrated[index] = ops.fromStringValue(type, value[1]);
-						break;
-					}
-
-					default:
-						throw new Error(`Unknown type ${type}`);
-				}
-			} else if (value[0] === SPARSE) {
-				// Sparse array encoding: [SPARSE, length, idx, val, idx, val, ...]
-				const len = value[1];
-
-				if (!is_valid_array_len(len)) {
+				if (v.length !== 2 || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
 					invalid();
 				}
 
-				// `len` comes from the input rather than being bounded by it, so
-				// `createSparseArray` is responsible for not allocating storage
-				// proportional to it.
-				const array = ops.createSparseArray(len);
-				hydrated[index] = array;
-
-				for (let i = 2; i < value.length; i += 2) {
-					const idx = value[i];
-
-					if (!is_valid_array_index(idx) || idx >= len) {
-						invalid();
-					}
-
-					ops.set(array, idx, hydrate(value[i + 1]));
-				}
-			} else {
-				const array = ops.createArray(value.length);
-				hydrated[index] = array;
-
-				for (let i = 0; i < value.length; i += 1) {
-					const n = value[i];
-					if (n === HOLE) continue;
-
-					ops.set(array, i, hydrate(n));
-				}
-			}
-		} else {
-			const object = ops.createObject();
-			hydrated[index] = object;
-
-			for (const key of Object.keys(value)) {
-				if (key === '__proto__') {
-					throw new Error('Cannot parse an object with a `__proto__` property');
-				}
-
-				ops.set(object, key, hydrate(value[key]));
+				return properties(register(ops.createNullPrototypeObject()), raw);
 			}
 		}
 
-		return hydrated[index];
+		if (VIEW_TYPES.has(name)) {
+			// the buffer, or [buffer, byteOffset, length] for a view of part of it
+			const raw = v[1];
+			const part = Array.isArray(raw);
+
+			// `fromViewInfo` checks that the buffer really is one, since anything
+			// else could make the constructor allocate a buffer of its own
+			if (v.length !== 2 || (part && raw.length !== 3)) invalid();
+
+			// the view takes a number, and the buffer is numbered after it, when it
+			// is built
+			const n = values === null ? -1 : values.push(PENDING) - 1;
+
+			const view = ops.fromViewInfo(
+				/** @type {ViewTag} */ (name),
+				build(part ? raw[0] : raw),
+				part ? raw[1] : undefined,
+				part ? raw[2] : undefined
+			);
+
+			if (values !== null) values[n] = view;
+
+			return view;
+		}
+
+		invalid();
 	}
 
-	return hydrate(0);
+	/**
+	 * `["$:Name", ...]`, a custom type
+	 * @param {any[]} v
+	 * @param {string} name
+	 */
+	function custom(v, name) {
+		if (revivers && Object.hasOwn(revivers, name)) {
+			if (v.length !== 2) invalid();
+
+			const reviver = revivers[name];
+
+			// `{ create, fill }`: the value exists before its payload is read, so
+			// the payload can refer to it
+			if (typeof reviver !== 'function') {
+				const value = register(reviver.create());
+				reviver.fill(value, build(v[1]));
+				return value;
+			}
+
+			if (values === null) return reviver(build(v[1]));
+
+			const n = values.push(PENDING) - 1;
+			const value = reviver(build(v[1]));
+			values[n] = value;
+
+			return value;
+		}
+
+		throw new Error(`Unknown type ${name}`);
+	}
+
+	if (sections === null) return build(payload);
+
+	const result = build(sections[1]);
+
+	for (let i = 2; i < sections.length; i += 2) {
+		const id = sections[i];
+
+		// promises are numbered from 1, so no result can be for promise 0, or
+		// be named by something that isn't a number
+		if (!Number.isInteger(id) || id < 1) invalid();
+
+		const value = build(sections[i + 1]);
+		const entry = promise_entry(id);
+
+		// a promise never resolves to a promise, or anything else with a `then`
+		// method: resolving it with one waits for that one instead. so one
+		// resolved with itself would reject with nobody watching, and two
+		// resolved with each other would never settle, however they were
+		// written, bare or through a box or a reviver that makes promises
+		if (
+			((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+			ops.isThenable(value)
+		) {
+			invalid();
+		}
+
+		if (!entry.settled) {
+			entry.settled = true;
+			entry.resolve(value);
+		}
+	}
+
+	// a promise with nothing to resolve it would never settle
+	if (promises !== null) for (const entry of promises.values()) if (!entry.settled) invalid();
+
+	return result;
 }

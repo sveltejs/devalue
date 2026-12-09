@@ -5,7 +5,6 @@ import { js, JavaScriptSource } from './javascript-source.js';
 import {
 	DevalueError,
 	MAP_KEY,
-	enumerable_symbols,
 	escaped,
 	format_path,
 	get_name,
@@ -175,10 +174,6 @@ export function uneval(value, replacer) {
 				default:
 					if (!is_plain_object(thing)) {
 						error(`Cannot stringify arbitrary non-POJOs`, thing);
-					}
-
-					if (enumerable_symbols(thing).length > 0) {
-						error(`Cannot stringify POJOs with symbolic keys`, thing);
 					}
 
 					for (const key of Object.keys(thing)) {

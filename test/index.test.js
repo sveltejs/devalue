@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import * as vm from 'vm';
 import { describe, test, expect } from 'vitest';
-import * as consts from '../src/constants.js';
 import { uneval, unflatten, parse, stringify, stringifyAsync } from '../src/index.js';
+import { settle } from './settle.js';
+import { through_operations } from './through-operations.js';
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -27,56 +28,56 @@ const fixtures = {
 			name: 'number: positive integer',
 			value: 42,
 			js: '42',
-			json: '[42]'
+			json: '42'
 		},
 		{
 			name: 'number: negative integer',
 			value: -5,
 			js: '-5',
-			json: '[-5]'
+			json: '-5'
 		},
 		{
 			name: 'number: positive decimal',
 			value: 0.1,
 			js: '.1',
-			json: '[0.1]'
+			json: '0.1'
 		},
 		{
 			name: 'number: negative decimal',
 			value: -0.1,
 			js: '-.1',
-			json: '[-0.1]'
+			json: '-0.1'
 		},
 		{
 			name: 'number: NaN',
 			value: NaN,
 			js: 'NaN',
-			json: `${consts.NAN}`,
+			json: '"$N"',
 			validate: (value) => expect(Number.isNaN(value)).toBeTruthy()
 		},
 		{
 			name: 'number: +Infinity',
 			value: Infinity,
 			js: 'Infinity',
-			json: `${consts.POSITIVE_INFINITY}`
+			json: '"$I"'
 		},
 		{
 			name: 'number: -Infinity',
 			value: -Infinity,
 			js: '-Infinity',
-			json: `${consts.NEGATIVE_INFINITY}`
+			json: '"$i"'
 		},
 		{
 			name: 'number: zero',
 			value: 0,
 			js: '0',
-			json: '[0]'
+			json: '0'
 		},
 		{
 			name: 'number: negative zero',
 			value: -0,
 			js: '-0',
-			json: `${consts.NEGATIVE_ZERO}`,
+			json: '"$z"',
 			validate(value) {
 				expect(Object.is(value, -0)).toBeTruthy();
 			}
@@ -85,31 +86,31 @@ const fixtures = {
 			name: 'string',
 			value: 'woo!!!',
 			js: '"woo!!!"',
-			json: '["woo!!!"]'
+			json: '"woo!!!"'
 		},
 		{
 			name: 'boolean',
 			value: true,
 			js: 'true',
-			json: '[true]'
+			json: 'true'
 		},
 		{
 			name: 'bigint',
 			value: 1n,
 			js: '1n',
-			json: '[["BigInt","1"]]'
+			json: '"$n1"'
 		},
 		{
 			name: 'undefined',
 			value: undefined,
 			js: 'void 0',
-			json: `${consts.UNDEFINED}`
+			json: '"$u"'
 		},
 		{
 			name: 'null',
 			value: null,
 			js: 'null',
-			json: '[null]'
+			json: 'null'
 		}
 		// symbols are not supported; see further tests
 	],
@@ -119,31 +120,31 @@ const fixtures = {
 			name: 'Number: positive integer',
 			value: new Number(42),
 			js: 'Object(42)',
-			json: '[["Object",1],42]'
+			json: '["$#Object",42]'
 		},
 		{
 			name: 'Number: negative integer',
 			value: new Number(-2),
 			js: 'Object(-2)',
-			json: '[["Object",1],-2]'
+			json: '["$#Object",-2]'
 		},
 		{
 			name: 'Number: positive decimal',
 			value: new Number(0.1),
 			js: 'Object(.1)',
-			json: '[["Object",1],0.1]'
+			json: '["$#Object",0.1]'
 		},
 		{
 			name: 'Number: negative decimal',
 			value: new Number(-0.1),
 			js: 'Object(-.1)',
-			json: '[["Object",1],-0.1]'
+			json: '["$#Object",-0.1]'
 		},
 		{
 			name: 'Number: NaN',
 			value: new Number(NaN),
 			js: 'Object(NaN)',
-			json: `[["Object",${consts.NAN}]]`,
+			json: '["$#Object","$N"]',
 			validate: (value) => {
 				expect(value instanceof Number).toBeTruthy();
 				expect(Number.isNaN(value.valueOf())).toBeTruthy();
@@ -153,25 +154,25 @@ const fixtures = {
 			name: 'Number: +Infinity',
 			value: new Number(Infinity),
 			js: 'Object(Infinity)',
-			json: `[["Object",${consts.POSITIVE_INFINITY}]]`
+			json: '["$#Object","$I"]'
 		},
 		{
 			name: 'Number: -Infinity',
 			value: new Number(-Infinity),
 			js: 'Object(-Infinity)',
-			json: `[["Object",${consts.NEGATIVE_INFINITY}]]`
+			json: '["$#Object","$i"]'
 		},
 		{
 			name: 'Number: zero',
 			value: new Number(0),
 			js: 'Object(0)',
-			json: '[["Object",1],0]'
+			json: '["$#Object",0]'
 		},
 		{
 			name: 'Number: negative zero',
 			value: new Number(-0),
 			js: 'Object(-0)',
-			json: `[["Object",${consts.NEGATIVE_ZERO}]]`,
+			json: '["$#Object","$z"]',
 			validate(value) {
 				expect(typeof value).toBe('object');
 				expect(Object.is(value.valueOf(), -0)).toBeTruthy();
@@ -181,19 +182,19 @@ const fixtures = {
 			name: 'String',
 			value: new String('woo!!!'),
 			js: 'Object("woo!!!")',
-			json: '[["Object",1],"woo!!!"]'
+			json: '["$#Object","woo!!!"]'
 		},
 		{
 			name: 'Boolean',
 			value: new Boolean(true),
 			js: 'Object(true)',
-			json: '[["Object",1],true]'
+			json: '["$#Object",true]'
 		},
 		{
 			name: 'BigInt',
 			value: Object(1n),
 			js: 'Object(1n)',
-			json: '[["Object",1],["BigInt","1"]]'
+			json: '["$#Object","$n1"]'
 		}
 		// it's not possible to box undefined or null
 		// boxed symbols are not supported; see further tests
@@ -204,19 +205,19 @@ const fixtures = {
 			name: 'RegExp',
 			value: /regexp/gim,
 			js: 'new RegExp("regexp","gim")',
-			json: '[["RegExp","regexp","gim"]]'
+			json: '"$Xgim/regexp"'
 		},
 		{
 			name: 'Date',
 			value: new Date(1e12),
 			js: 'new Date(1000000000000)',
-			json: '[["Date","2001-09-09T01:46:40.000Z"]]'
+			json: '"$D1000000000000"'
 		},
 		{
 			name: 'invalid Date',
 			value: new Date(''),
 			js: 'new Date(NaN)',
-			json: '[["Date",""]]',
+			json: '"$D"',
 			validate: (value) => {
 				expect(isNaN(value.valueOf())).toBeTruthy();
 			}
@@ -225,13 +226,13 @@ const fixtures = {
 			name: 'Array',
 			value: ['a', 'b', 'c'],
 			js: '["a","b","c"]',
-			json: '[[1,2,3],"a","b","c"]'
+			json: '["a","b","c"]'
 		},
 		{
 			name: 'Array where negative zero appears after normal zero',
 			value: [0, -0],
 			js: '[0,-0]',
-			json: `[[1,${consts.NEGATIVE_ZERO}],0]`,
+			json: '[0,"$z"]',
 			validate: (value) => {
 				expect(Object.is(value[0], 0)).toBeTruthy();
 				expect(Object.is(value[1], -0)).toBeTruthy();
@@ -241,13 +242,13 @@ const fixtures = {
 			name: 'Array (empty)',
 			value: [],
 			js: '[]',
-			json: '[[]]'
+			json: '[]'
 		},
 		{
 			name: 'Array (sparse)',
 			value: [, 'b', ,],
 			js: '[,"b",,]',
-			json: `[[${consts.HOLE},1,${consts.HOLE}],"b"]`,
+			json: '["$S",3,1,"b"]',
 			validate: (value) => {
 				expect(value.length).toBe(3);
 				expect(Object.keys(value)).toEqual(['1']);
@@ -260,7 +261,7 @@ const fixtures = {
 				name: 'Array (very sparse)',
 				value: arr,
 				js: `Object.assign((function(a){a[4294967294]=0;delete a[4294967294];a.length=1000001;return a}([])),{1000000:"x"})`,
-				json: `[[${consts.SPARSE},1000001,1000000,1],"x"]`,
+				json: '["$S",1000001,1000000,"x"]',
 				validate: (value) => {
 					expect(value.length).toBe(1000001);
 					expect(value[1000000]).toBe('x');
@@ -276,7 +277,7 @@ const fixtures = {
 				name: 'Array (very sparse, multiple values)',
 				value: arr,
 				js: `[,,,,,,,,,,"a",,,,,,,,,,"b"]`,
-				json: `[[${consts.SPARSE},21,10,1,20,2],"a","b"]`,
+				json: '["$S",21,10,"a",20,"b"]',
 				validate: (value) => {
 					expect(value.length).toBe(21);
 					expect(value[10]).toBe('a');
@@ -291,27 +292,27 @@ const fixtures = {
 			name: 'Object',
 			value: { foo: 'bar', 'x-y': 'z' },
 			js: '{foo:"bar","x-y":"z"}',
-			json: '[{"foo":1,"x-y":2},"bar","z"]'
+			json: '{"foo":"bar","x-y":"z"}'
 		},
 		{
 			name: 'Set',
 			value: new Set([1, 2, 3]),
 			js: 'new Set([1,2,3])',
-			json: '[["Set",1,2,3],1,2,3]',
+			json: '["$#Set",[1,2,3]]',
 			validate: (value) => expect([...value]).toEqual([1, 2, 3])
 		},
 		{
 			name: 'Map',
 			value: new Map([['a', 'b']]),
 			js: 'new Map([["a","b"]])',
-			json: '[["Map",1,2],"a","b"]',
+			json: '["$#Map",["a","b"]]',
 			validate: (value) => expect([...value]).toEqual([['a', 'b']])
 		},
 		{
 			name: 'Uint8Array',
 			value: new Uint8Array([1, 2, 3]),
 			js: 'new Uint8Array([1,2,3])',
-			json: '[["Uint8Array",1],["ArrayBuffer","AQID"]]'
+			json: '["$#Uint8Array","$BAQID"]'
 		},
 		{
 			// `Buffer.alloc` does not allocate from Node's shared pool, so the buffer
@@ -319,14 +320,14 @@ const fixtures = {
 			name: 'Node Buffer',
 			value: Buffer.alloc(4, 65),
 			js: 'new Uint8Array([65,65,65,65])',
-			json: '[["Uint8Array",1],["ArrayBuffer","QUFBQQ=="]]',
+			json: '["$#Uint8Array","$BQUFBQQ=="]',
 			validate: (value) => expect(value).toEqual(new Uint8Array([65, 65, 65, 65]))
 		},
 		{
 			name: 'Float64Array with negative zero',
 			value: new Float64Array([-0, 1.5]),
 			js: 'new Float64Array([-0,1.5])',
-			json: '[["Float64Array",1],["ArrayBuffer","AAAAAAAAAIAAAAAAAAD4Pw=="]]',
+			json: '["$#Float64Array","$BAAAAAAAAAIAAAAAAAAD4Pw=="]',
 			validate: (value) => {
 				expect(Object.is(value[0], -0)).toBeTruthy();
 				expect(value[1]).toEqual(1.5);
@@ -336,31 +337,31 @@ const fixtures = {
 			name: 'BigInt64Array',
 			value: new BigInt64Array([1n, -2n, 3n]),
 			js: 'new BigInt64Array([1n,-2n,3n])',
-			json: '[["BigInt64Array",1],["ArrayBuffer","AQAAAAAAAAD+/////////wMAAAAAAAAA"]]'
+			json: '["$#BigInt64Array","$BAQAAAAAAAAD+/////////wMAAAAAAAAA"]'
 		},
 		{
 			name: 'BigUint64Array',
 			value: new BigUint64Array([1n, 2n, 3n]),
 			js: 'new BigUint64Array([1n,2n,3n])',
-			json: '[["BigUint64Array",1],["ArrayBuffer","AQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"]]'
+			json: '["$#BigUint64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"]'
 		},
 		{
 			name: 'ArrayBuffer',
 			value: new Uint8Array([1, 2, 3]).buffer,
 			js: 'new Uint8Array([1,2,3]).buffer',
-			json: '[["ArrayBuffer","AQID"]]'
+			json: '"$BAQID"'
 		},
 		{
 			name: 'DataView',
 			value: new DataView(new Uint8Array([1, 2, 3]).buffer),
 			js: 'new DataView(new Uint8Array([1,2,3]).buffer)',
-			json: '[["DataView",1],["ArrayBuffer","AQID"]]'
+			json: '["$#DataView","$BAQID"]'
 		},
 		{
 			name: 'DataView subview',
 			value: new DataView(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).buffer, 2, 4),
 			js: 'new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,2,4)',
-			json: '[["DataView",1,2,4],["ArrayBuffer","AAECAwQFBgcICQ=="]]',
+			json: '["$#DataView",["$BAAECAwQFBgcICQ==",2,4]]',
 			validate: (value) => {
 				expect(value.byteOffset).toBe(2);
 				expect(value.byteLength).toBe(4);
@@ -371,19 +372,19 @@ const fixtures = {
 			name: 'URL',
 			value: new URL('https://user:password@example.com/<script>/path?foo=bar#hash'),
 			js: 'new URL("https://user:password@example.com/%3Cscript%3E/path?foo=bar#hash")',
-			json: '[["URL","https://user:password@example.com/%3Cscript%3E/path?foo=bar#hash"]]'
+			json: '"$Uhttps://user:password@example.com/%3Cscript%3E/path?foo=bar#hash"'
 		},
 		{
 			name: 'URLSearchParams',
 			value: new URLSearchParams('foo=1&foo=2&baz=<+>'),
 			js: 'new URLSearchParams("foo=1&foo=2&baz=%3C+%3E")',
-			json: '[["URLSearchParams","foo=1&foo=2&baz=%3C+%3E"]]'
+			json: '"$Qfoo=1&foo=2&baz=%3C+%3E"'
 		},
 		{
 			name: 'Sliced typed array',
 			value: new Uint16Array([10, 20, 30, 40]).subarray(1, 3),
 			js: 'new Uint16Array([10,20,30,40]).subarray(1,3)',
-			json: '[["Uint16Array",1,2,2],["ArrayBuffer","CgAUAB4AKAA="]]',
+			json: '["$#Uint16Array",["$BCgAUAB4AKAA=",2,2]]',
 			validate: (value) => {
 				expect(value.byteOffset).toBe(2);
 				expect(value.length).toBe(2);
@@ -394,25 +395,25 @@ const fixtures = {
 			name: 'Temporal.Duration',
 			value: Temporal.Duration.from({ years: 1, months: 2, days: 3 }),
 			js: 'Temporal.Duration.from("P1Y2M3D")',
-			json: '[["Temporal.Duration","P1Y2M3D"]]'
+			json: '"$T0P1Y2M3D"'
 		},
 		{
 			name: 'Temporal.Instant',
 			value: Temporal.Instant.from('1999-09-29T05:30:00Z'),
 			js: 'Temporal.Instant.from("1999-09-29T05:30:00Z")',
-			json: '[["Temporal.Instant","1999-09-29T05:30:00Z"]]'
+			json: '"$T11999-09-29T05:30:00Z"'
 		},
 		{
 			name: 'Temporal.PlainDate',
 			value: Temporal.PlainDate.from({ year: 1999, month: 9, day: 29 }),
 			js: 'Temporal.PlainDate.from("1999-09-29")',
-			json: '[["Temporal.PlainDate","1999-09-29"]]'
+			json: '"$T21999-09-29"'
 		},
 		{
 			name: 'Temporal.PlainTime',
 			value: Temporal.PlainTime.from({ hour: 12, minute: 34, second: 56 }),
 			js: 'Temporal.PlainTime.from("12:34:56")',
-			json: '[["Temporal.PlainTime","12:34:56"]]'
+			json: '"$T312:34:56"'
 		},
 		{
 			name: 'Temporal.PlainDateTime',
@@ -425,19 +426,19 @@ const fixtures = {
 				second: 56
 			}),
 			js: 'Temporal.PlainDateTime.from("1999-09-29T12:34:56")',
-			json: '[["Temporal.PlainDateTime","1999-09-29T12:34:56"]]'
+			json: '"$T41999-09-29T12:34:56"'
 		},
 		{
 			name: 'Temporal.PlainMonthDay',
 			value: Temporal.PlainMonthDay.from({ month: 9, day: 29 }),
 			js: 'Temporal.PlainMonthDay.from("09-29")',
-			json: '[["Temporal.PlainMonthDay","09-29"]]'
+			json: '"$T509-29"'
 		},
 		{
 			name: 'Temporal.PlainYearMonth',
 			value: Temporal.PlainYearMonth.from({ year: 1999, month: 9 }),
 			js: 'Temporal.PlainYearMonth.from("1999-09")',
-			json: '[["Temporal.PlainYearMonth","1999-09"]]'
+			json: '"$T61999-09"'
 		},
 		{
 			name: 'Temporal.ZonedDateTime',
@@ -451,7 +452,7 @@ const fixtures = {
 				timeZone: 'Europe/Rome'
 			}),
 			js: 'Temporal.ZonedDateTime.from("1999-09-29T12:34:56+02:00[Europe/Rome]")',
-			json: '[["Temporal.ZonedDateTime","1999-09-29T12:34:56+02:00[Europe/Rome]"]]'
+			json: '"$T71999-09-29T12:34:56+02:00[Europe/Rome]"'
 		}
 	],
 
@@ -460,73 +461,73 @@ const fixtures = {
 			name: 'newline',
 			value: 'a\nb',
 			js: JSON.stringify('a\nb'),
-			json: '["a\\nb"]'
+			json: '"a\\nb"'
 		},
 		{
 			name: 'double quotes',
 			value: '"yar"',
 			js: JSON.stringify('"yar"'),
-			json: '["\\"yar\\""]'
+			json: '"\\"yar\\""'
 		},
 		{
 			name: 'lone low surrogate',
 			value: 'a\uDC00b',
 			js: '"a\\udc00b"',
-			json: '["a\\udc00b"]'
+			json: '"a\\udc00b"'
 		},
 		{
 			name: 'lone high surrogate',
 			value: 'a\uD800b',
 			js: '"a\\ud800b"',
-			json: '["a\\ud800b"]'
+			json: '"a\\ud800b"'
 		},
 		{
 			name: 'two low surrogates',
 			value: 'a\uDC00\uDC00b',
 			js: '"a\\udc00\\udc00b"',
-			json: '["a\\udc00\\udc00b"]'
+			json: '"a\\udc00\\udc00b"'
 		},
 		{
 			name: 'two high surrogates',
 			value: 'a\uD800\uD800b',
 			js: '"a\\ud800\\ud800b"',
-			json: '["a\\ud800\\ud800b"]'
+			json: '"a\\ud800\\ud800b"'
 		},
 		{
 			name: 'surrogate pair',
 			value: '𝌆',
 			js: JSON.stringify('𝌆'),
-			json: `[${JSON.stringify('𝌆')}]`
+			json: '"𝌆"'
 		},
 		{
 			name: 'surrogate pair in wrong order',
 			value: 'a\uDC00\uD800b',
 			js: '"a\\udc00\\ud800b"',
-			json: '["a\\udc00\\ud800b"]'
+			json: '"a\\udc00\\ud800b"'
 		},
 		{
 			name: 'nul',
 			value: '\0',
 			js: '"\\u0000"',
-			json: '["\\u0000"]'
+			json: '"\\u0000"'
 		},
 		{
 			name: 'control character',
 			value: '\u0001',
 			js: '"\\u0001"',
-			json: '["\\u0001"]'
+			json: '"\\u0001"'
 		},
 		{
 			name: 'control character extremum',
 			value: '\u001F',
 			js: '"\\u001f"',
-			json: '["\\u001f"]'
+			json: '"\\u001f"'
 		},
 		{
 			name: 'backslash',
 			value: '\\',
 			js: JSON.stringify('\\'),
-			json: '["\\\\"]'
+			json: '"\\\\"'
 		}
 	],
 
@@ -537,7 +538,7 @@ const fixtures = {
 				name: 'Map (cyclical)',
 				value: map,
 				js: '(function(){let a=new Map;a.set("self",a);return a}())',
-				json: '[["Map",1,0],"self"]',
+				json: '["$#Map",["self","$R0"]]',
 				validate: (value) => {
 					expect(value.get('self')).toBe(value);
 				}
@@ -551,7 +552,7 @@ const fixtures = {
 				name: 'Set (cyclical)',
 				value: set,
 				js: '(function(){let a=new Set;a.add(a).add(42);return a}())',
-				json: '[["Set",0,1],42]',
+				json: '["$#Set",["$R0",42]]',
 				validate: (value) => {
 					expect(value.size).toBe(2);
 					expect(value.has(42)).toBeTruthy();
@@ -566,7 +567,7 @@ const fixtures = {
 				name: 'Array (cyclical)',
 				value: arr,
 				js: '(function(){let a=Array(1);a[0]=a;return a}())',
-				json: '[[0]]',
+				json: '["$R0"]',
 				validate: (value) => {
 					expect(value.length).toBe(1);
 					expect(value[0]).toBe(value);
@@ -580,7 +581,7 @@ const fixtures = {
 				name: 'Object (cyclical)',
 				value: obj,
 				js: '(function(){let a={};a.self=a;return a}())',
-				json: '[{"self":0}]',
+				json: '{"self":"$R0"}',
 				validate: (value) => {
 					expect(value.self).toBe(value);
 				}
@@ -593,7 +594,7 @@ const fixtures = {
 				name: 'Object with null prototype (cyclical)',
 				value: obj,
 				js: '(function(){let a=Object.create(null);a.self=a;return a}())',
-				json: '[["null","self",0]]',
+				json: '["$#null",{"self":"$R0"}]',
 				validate: (value) => {
 					expect(Object.getPrototypeOf(value)).toBe(null);
 					expect(value.self).toBe(value);
@@ -607,7 +608,7 @@ const fixtures = {
 				name: 'Object with null prototype class',
 				value: obj,
 				js: '(function(){let a={};a.foo="bar";a.self=a;return a}())',
-				json: '[{"foo":1,"self":0},"bar"]',
+				json: '{"foo":"bar","self":"$R0"}',
 				validate: (value) => {
 					expect(value.foo).toBe('bar');
 					expect(value.self).toBe(value);
@@ -622,7 +623,7 @@ const fixtures = {
 				name: 'Object (cyclical)',
 				value: [first, second],
 				js: '(function(){let a={},b={};a.first=b;b.second=a;return [b,a]}())',
-				json: '[[1,2],{"second":2},{"first":1}]',
+				json: '[{"second":{"first":"$R1"}},"$R2"]',
 				validate: (value) => {
 					expect(value[0].second).toBe(value[1]);
 					expect(value[1].first).toBe(value[0]);
@@ -636,28 +637,28 @@ const fixtures = {
 			name: 'string (repetition)',
 			value: ['a string', 'a string'],
 			js: '["a string","a string"]',
-			json: '[[1,1],"a string"]'
+			json: '["a string","a string"]'
 		},
 
 		{
 			name: 'null (repetition)',
 			value: [null, null],
 			js: '[null,null]',
-			json: '[[1,1],null]'
+			json: '[null,null]'
 		},
 
 		{
 			name: 'number: NaN (repetition)',
 			value: [NaN, NaN],
 			js: '[NaN,NaN]',
-			json: `[[${consts.NAN},${consts.NAN}]]`
+			json: '["$N","$N"]'
 		},
 
 		{
 			name: 'Number (repetition)',
 			value: ((number) => [number, number])(Object(42)),
 			js: '(function(){let a=Object(42);return [a,a]}())',
-			json: '[[1,1],["Object",2],42]',
+			json: '[["$#Object",42],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -665,7 +666,7 @@ const fixtures = {
 			name: 'BigInt (repetition)',
 			value: ((bigint) => [bigint, bigint])(Object(1n)),
 			js: '(function(){let a=Object(1n);return [a,a]}())',
-			json: '[[1,1],["Object",2],["BigInt","1"]]',
+			json: '[["$#Object","$n1"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -673,7 +674,7 @@ const fixtures = {
 			name: 'Number: NaN (repetition)',
 			value: ((nan) => [nan, nan])(Object(NaN)),
 			js: '(function(){let a=Object(NaN);return [a,a]}())',
-			json: `[[1,1],["Object",${consts.NAN}]]`,
+			json: '[["$#Object","$N"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -681,7 +682,7 @@ const fixtures = {
 			name: 'Object (repetition)',
 			value: ((object) => [object, object])({}),
 			js: '(function(){let a={};return [a,a]}())',
-			json: '[[1,1],{}]',
+			json: '[{},"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -689,7 +690,7 @@ const fixtures = {
 			name: 'empty Map (repetition)',
 			value: ((map) => [map, map])(new Map()),
 			js: '(function(){let a=new Map;return [a,a]}())',
-			json: '[[1,1],["Map"]]',
+			json: '[["$#Map",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -700,7 +701,7 @@ const fixtures = {
 			name: 'empty Set (repetition)',
 			value: ((set) => [set, set])(new Set()),
 			js: '(function(){let a=new Set;return [a,a]}())',
-			json: '[[1,1],["Set"]]',
+			json: '[["$#Set",[]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.size).toBe(0);
@@ -711,7 +712,7 @@ const fixtures = {
 			name: 'RegExp (repetition)',
 			value: ((regexp) => [regexp, regexp])(/regexp/),
 			js: '(function(){let a=new RegExp("regexp");return [a,a]}())',
-			json: '[[1,1],["RegExp","regexp"]]',
+			json: '["$X/regexp","$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -719,7 +720,7 @@ const fixtures = {
 			name: 'Date (repetition)',
 			value: ((date) => [date, date])(new Date(1e12)),
 			js: '(function(){let a=new Date(1000000000000);return [a,a]}())',
-			json: '[[1,1],["Date","2001-09-09T01:46:40.000Z"]]',
+			json: '["$D1000000000000","$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -736,7 +737,7 @@ const fixtures = {
 				return [uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer;return [new Uint8Array(a),new Uint16Array(a)]}())',
-			json: '[[1,3],["Uint8Array",2],["ArrayBuffer","AAECAwQFBgcICQ=="],["Uint16Array",2]]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],["$#Uint16Array","$R2"]]',
 			validate: ([uint8, uint16]) => expect(uint8.buffer).toBe(uint16.buffer)
 		},
 
@@ -747,7 +748,7 @@ const fixtures = {
 				return [uint8, uint8];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]);return [a,a]}())',
-			json: '[[1,1],["Uint8Array",2],["ArrayBuffer","AAECAwQFBgcICQ=="]]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...a]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -762,7 +763,7 @@ const fixtures = {
 				return [uint8, uint8, uint16];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new Uint8Array(a);return [b,b,new Uint16Array(a)]}())',
-			json: '[[1,1,3],["Uint8Array",2],["ArrayBuffer","AAECAwQFBgcICQ=="],["Uint16Array",2]]',
+			json: '[["$#Uint8Array","$BAAECAwQFBgcICQ=="],"$R1",["$#Uint16Array","$R2"]]',
 			validate: ([uint8_a, uint8_b, uint16]) => {
 				expect(uint8_a).toBe(uint8_b);
 				expect(uint8_a.buffer).toBe(uint16.buffer);
@@ -778,7 +779,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer);return [a,a]}())',
-			json: '[[1,1],["DataView",2],["ArrayBuffer","AAECAwQFBgcICQ=="]]',
+			json: '[["$#DataView","$BAAECAwQFBgcICQ=="],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect([...new Uint8Array(a.buffer)]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -793,7 +794,7 @@ const fixtures = {
 				return [dv, dv, uint8.buffer];
 			})(),
 			js: '(function(){let a=new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,b=new DataView(a);return [b,b,a]}())',
-			json: '[[1,1,2],["DataView",2],["ArrayBuffer","AAECAwQFBgcICQ=="]]',
+			json: '[["$#DataView","$BAAECAwQFBgcICQ=="],"$R1","$R2"]',
 			validate: ([view_a, view_b, buffer]) => {
 				expect(view_a).toBe(view_b);
 				expect(view_a.buffer).toBe(buffer);
@@ -809,7 +810,7 @@ const fixtures = {
 				return [dv, dv];
 			})(),
 			js: '(function(){let a=new DataView(new Uint8Array([0,1,2,3,4,5,6,7,8,9]).buffer,2,4);return [a,a]}())',
-			json: '[[1,1],["DataView",2,2,4],["ArrayBuffer","AAECAwQFBgcICQ=="]]',
+			json: '[["$#DataView",["$BAAECAwQFBgcICQ==",2,4]],"$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.byteOffset).toBe(2);
@@ -822,7 +823,7 @@ const fixtures = {
 			name: 'BigInt64Array (repetition)',
 			value: ((array) => [array, array])(new BigInt64Array([1n, 2n, 3n])),
 			js: '(function(){let a=new BigInt64Array([1n,2n,3n]);return [a,a]}())',
-			json: '[[1,1],["BigInt64Array",2],["ArrayBuffer","AQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"]]',
+			json: '[["$#BigInt64Array","$BAQAAAAAAAAACAAAAAAAAAAMAAAAAAAAA"],"$R1"]',
 			validate: ([a, b]) => expect(a).toBe(b)
 		},
 
@@ -830,7 +831,7 @@ const fixtures = {
 			name: 'Temporal.Instant (repetition)',
 			value: ((instant) => [instant, instant])(Temporal.Instant.from('1999-09-29T05:30:00Z')),
 			js: '(function(){let a=Temporal.Instant.from("1999-09-29T05:30:00Z");return [a,a]}())',
-			json: '[[1,1],["Temporal.Instant","1999-09-29T05:30:00Z"]]',
+			json: '["$T11999-09-29T05:30:00Z","$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a instanceof Temporal.Instant).toBeTruthy();
@@ -844,7 +845,7 @@ const fixtures = {
 				return [shared, new Map([[shared, 'v']])];
 			})(),
 			js: '(function(){let a={};a.id=1;return [a,new Map([[a,"v"]])]}())',
-			json: '[[1,3],{"id":2},1,["Map",1,4],"v"]',
+			json: '[{"id":1},["$#Map",["$R1","v"]]]',
 			validate: ([obj, map]) => expect([...map.keys()][0]).toBe(obj)
 		},
 
@@ -879,7 +880,7 @@ const fixtures = {
 				]);
 			})(),
 			js: '(function(){let a={},b={},c={};a.id=3;b.id=2;c.id=1;return new Map([[c,new Map([[b,1],[a,1]])],[b,new Map([[c,1],[a,1]])],[a,new Map([[c,1],[b,1]])]])}())',
-			json: '[["Map",1,3,4,8,6,9],{"id":2},1,["Map",4,2,6,2],{"id":5},2,{"id":7},3,["Map",1,2,6,2],["Map",1,2,4,2]]',
+			json: '["$#Map",[{"id":1},["$#Map",[{"id":2},1,{"id":3},1]],"$R3",["$#Map",["$R1",1,"$R4",1]],"$R4",["$#Map",["$R1",1,"$R3",1]]]]',
 			validate: (map) => {
 				const [node1, node2, node3] = map.keys();
 				const from1 = [...map.get(node1).keys()];
@@ -903,19 +904,19 @@ const fixtures = {
 			name: 'Dangerous string',
 			value: `</script><script src='https://evil.com/script.js'>alert('pwned')</script><script>`,
 			js: `"\\u003C/script>\\u003Cscript src='https://evil.com/script.js'>alert('pwned')\\u003C/script>\\u003Cscript>"`,
-			json: `["\\u003C/script>\\u003Cscript src='https://evil.com/script.js'>alert('pwned')\\u003C/script>\\u003Cscript>"]`
+			json: "\"\\u003C/script>\\u003Cscript src='https://evil.com/script.js'>alert('pwned')\\u003C/script>\\u003Cscript>\""
 		},
 		{
 			name: 'Dangerous key',
 			value: { '<svg onload=alert("xss_works")>': 'bar' },
 			js: '{"\\u003Csvg onload=alert(\\"xss_works\\")>":"bar"}',
-			json: '[{"\\u003Csvg onload=alert(\\"xss_works\\")>":1},"bar"]'
+			json: '{"\\u003Csvg onload=alert(\\"xss_works\\")>":"bar"}'
 		},
 		{
 			name: 'Dangerous regex',
 			value: /[</script><script>alert('xss')//]/,
 			js: `new RegExp("[\\u003C/script>\\u003Cscript>alert('xss')//]")`,
-			json: `[["RegExp","[\\u003C/script>\\u003Cscript>alert('xss')//]"]]`
+			json: '"$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]"'
 		},
 		{
 			name: 'Dangerous regex',
@@ -924,7 +925,7 @@ const fixtures = {
 				return [regex, regex];
 			})(),
 			js: `(function(){let a=new RegExp("[\\u003C/script>\\u003Cscript>alert('xss')//]");return [a,a]}())`,
-			json: `[[1,1],["RegExp","[\\u003C/script>\\u003Cscript>alert('xss')//]"]]`,
+			json: '["$X/[\\u003C/script>\\u003Cscript>alert(\'xss\')//]","$R1"]',
 			validate: ([a, b]) => {
 				expect(a).toBe(b);
 				expect(a.source).toBe("[</script><script>alert('xss')//]");
@@ -937,7 +938,7 @@ const fixtures = {
 			name: 'Object without prototype',
 			value: Object.create(null),
 			js: '{__proto__:null}',
-			json: '[["null"]]',
+			json: '["$#null",{}]',
 			validate: (value) => {
 				expect(Object.getPrototypeOf(value)).toEqual(null);
 				expect(Object.keys(value).length).toEqual(0);
@@ -947,7 +948,7 @@ const fixtures = {
 			name: 'cross-realm POJO',
 			value: vm.runInNewContext('({})'),
 			js: '{}',
-			json: '[{}]',
+			json: '{}',
 			validate: (value) => {
 				expect(Object.getPrototypeOf(value)).toEqual(Object.prototype);
 				expect(Object.keys(value).length).toEqual(0);
@@ -964,7 +965,7 @@ const fixtures = {
 				return obj;
 			})(),
 			js: '{x:1}',
-			json: '[{"x":1},1]'
+			json: '{"x":1}'
 		}
 	],
 
@@ -973,7 +974,7 @@ const fixtures = {
 			name: 'Custom type',
 			value: [instance, instance],
 			js: '(function(){let a=new Foo({bar:new Bar({answer:42})});return [a,a]}())',
-			json: '[[1,1],["Foo",2],{"bar":3},["Bar",4],{"answer":5},42]',
+			json: '[["$:Foo",{"bar":["$:Bar",{"answer":42}]}],"$R1"]',
 			replacer: (value, js) => {
 				if (value instanceof Foo) {
 					return js`new Foo(${value.value})`;
@@ -1007,7 +1008,7 @@ const fixtures = {
 			name: 'Custom fallback',
 			value: date,
 			js: "new Date('')",
-			json: '[["Date",""]]',
+			json: '"$D"',
 			replacer: (value, js) => value instanceof Date && js`new Date('')`,
 			reducers: {
 				Date: (value) => value instanceof Date && ''
@@ -1037,7 +1038,7 @@ const fixtures = {
 				name: 'Function wrapped in custom type',
 				value: new FunctionRef(testFn),
 				js: 'new FunctionRef((x) => x * 2)',
-				json: '[["FunctionRef",1],"(x) => x * 2"]',
+				json: '["$:FunctionRef","(x) => x * 2"]',
 				replacer: (value, js) => {
 					if (value instanceof FunctionRef) {
 						return js`new FunctionRef((x) => x * 2)`;
@@ -1070,7 +1071,7 @@ const fixtures = {
 				name: 'Function in nested structure',
 				value: { fn: testFn, nested: { data: 42 } },
 				js: '{fn:(x) => x * 2,nested:{data:42}}',
-				json: '[{"fn":1,"nested":3},["FunctionRef",2],"(x) => x * 2",{"data":4},42]',
+				json: '{"fn":["$:FunctionRef","(x) => x * 2"],"nested":{"data":42}}',
 				replacer: (value, js) => {
 					if (typeof value === 'function') {
 						return js`(x) => x * 2`;
@@ -1716,11 +1717,11 @@ describe.each(Object.entries(fixtures))('stringify: %s', (_name, tests) => {
 
 describe('parse wrapper', () => {
 	test('parses normal input', () => {
-		expect(parse('[{"answer":1},42]')).toEqual({ answer: 42 });
+		expect(parse('{"answer":42}')).toEqual({ answer: 42 });
 	});
 
-	test('forwards primitive sentinels', () => {
-		expect(parse(`${consts.UNDEFINED}`)).toBe(undefined);
+	test('forwards marked primitives', () => {
+		expect(parse('"$u"')).toBe(undefined);
 	});
 
 	test('forwards revivers', () => {
@@ -1730,7 +1731,7 @@ describe('parse wrapper', () => {
 			}
 		}
 
-		const actual = parse('[["Answer",1],42]', {
+		const actual = parse('["$:Answer",42]', {
 			Answer: (value) => new Answer(value)
 		});
 
@@ -1749,58 +1750,227 @@ describe.each(Object.entries(fixtures))('unflatten: %s', (_name, tests) => {
 const invalid = [
 	{
 		name: 'typed array with non-ArrayBuffer input',
-		json: '[["Int8Array", 1], { "length": 2 }, 1000000000]',
+		json: '["$#Int8Array",{"length":2}]',
+		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
+		error: TypeError
+	},
+	{
+		name: 'typed array with a length instead of a buffer',
+		json: '["$#Uint8Array",1000000000]',
+		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
+		error: TypeError
+	},
+	{
+		name: 'typed array with out-of-bounds buffer reference',
+		json: '["$#Uint8Array","$R9",0,1]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'typed array with out-of-bounds buffer index',
-		json: '[["Uint8Array", 9, 0, 1]]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'typed array with negative buffer index',
-		json: '[["Uint8Array", -1, 0, 1]]',
+		name: 'typed array with negative buffer reference',
+		json: '["$#Uint8Array","$R-1",0,1]',
 		message: 'Invalid input'
 	},
 	{
 		name: 'typed array with null buffer',
-		json: '[["Uint8Array", 1, 0, 1], null]',
+		json: '["$#Uint8Array",null,0,1]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'typed array with non-numeric buffer index',
-		json: '[["Uint8Array", "1", 0, 1], ["ArrayBuffer", "AQID"]]',
+		name: 'typed array with a reference to a non-buffer',
+		json: '[{},["$#Uint8Array","$R1",0,1]]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'DataView with out-of-bounds buffer index',
-		json: '[["DataView", 4, 0, 1]]',
+		name: 'typed array with a string that is not a buffer',
+		json: '["$#Uint8Array","AQID"]',
+		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
+		error: TypeError
+	},
+	{
+		name: 'typed array with too many arguments',
+		json: '["$#Uint8Array",["$BAQID",0,1,2]]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'boxed primitive wrapping null',
-		json: '[["Object", 1], null]',
+		name: 'DataView with out-of-bounds buffer reference',
+		json: '["$#DataView",["$R4",0,1]]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'boxed primitive with out-of-bounds index',
-		json: '[["Object", 9]]',
+		name: 'boxed primitive with out-of-bounds reference',
+		json: '["$#Object","$R9"]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'boxed primitive with unboxable sentinel',
-		json: `[["Object", ${consts.UNDEFINED}]]`,
+		name: 'boxed hole',
+		json: '["$#Object","$h"]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'boxed primitive with non-numeric index',
-		json: '[["Object", "1"], 1]',
+		name: 'boxed primitive with too many arguments',
+		json: '["$#Object",1,2]',
 		message: 'Invalid input'
 	},
 	{
-		name: 'ArrayBuffer with non-string value',
-		json: '[["ArrayBuffer", { "length": 100 }]]',
-		message: 'Invalid ArrayBuffer encoding'
+		name: 'hole outside an array',
+		json: '"$h"',
+		message: 'Invalid input'
+	},
+	{
+		name: 'hole in an object',
+		json: '{"a":"$h"}',
+		message: 'Invalid input'
+	},
+	{
+		name: 'hole in a Set',
+		json: '["$#Set",["$h"]]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'unknown marker',
+		json: '"$?"',
+		message: 'Invalid input'
+	},
+	{
+		name: 'marker with trailing text',
+		json: '"$uu"',
+		message: 'Invalid input'
+	},
+	{
+		name: 'forward reference',
+		json: '["$R1",{}]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'fractional reference',
+		json: '[{},"$R1.5"]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'prototype pollution',
+		json: '{"__proto__":{}}',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'nested prototype pollution',
+		json: '{"a":[{"__proto__":{}}]}',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'sparse array prototype pollution',
+		json: '["$S",1,"__proto__",{}]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array non-integer index',
+		json: '["$S",5,"foo",1]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array negative index',
+		json: '["$S",5,-1,1]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array non-integer length',
+		json: '["$S","abc"]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array negative length',
+		json: '["$S",-3]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array float length',
+		json: '["$S",1.5]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'sparse array float index',
+		json: '["$S",5,1.5,1]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'prototype pollution via null-prototype object',
+		json: '["$#null",{"__proto__":1}]',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'nested prototype pollution via null-prototype object',
+		json: '{"data":["$#null",{"__proto__":{"polluted":true}}]}',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'prototype pollution via Object wrapper',
+		json: '["$#Object",{"__proto__":{}}]',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'nested prototype pollution via Object wrapper',
+		json: '{"wrapped":["$#Object",{"__proto__":{}}]}',
+		message: 'Cannot parse an object with a `__proto__` property'
+	},
+	{
+		name: 'Map with its entries after the tag',
+		json: '["$#Map","a",1]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'Map with a payload that is not an array',
+		json: '["$#Map",{"a":1}]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'Set with its members after the tag',
+		json: '["$#Set","a","b"]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'Set with a payload that is not an array',
+		json: '["$#Set","a"]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'typed array with its bounds after the buffer',
+		json: '["$#Uint8Array","$BAQID",0,1]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'typed array with too few bounds',
+		json: '["$#Uint8Array",["$BAQID",0]]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'typed array with bounds but no buffer',
+		json: '["$#Uint8Array",[{"length":3},0,1]]',
+		// what `fromViewInfo` throws for something that isn't an ArrayBuffer
+		error: TypeError
+	},
+	{
+		name: 'Map with a missing value',
+		json: '["$#Map",[1]]',
+		message: 'Invalid input'
+	},
+	{
+		name: 'RegExp without a separator',
+		json: '"$Xgi"',
+		message: 'Invalid input'
+	},
+	{
+		name: 'unknown Temporal type',
+		json: '"$T9x"',
+		message: 'Invalid input'
+	},
+	{
+		name: 'TypedArray self-reference',
+		json: '["$#Uint8Array","$R0"]',
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'unknown type',
+		json: '["$:Nope",1]',
+		message: 'Unknown type Nope'
 	},
 	{
 		name: 'empty string',
@@ -1813,124 +1983,36 @@ const invalid = [
 		error: SyntaxError
 	},
 	{
-		name: 'hole',
-		json: `${consts.HOLE}`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'string',
-		json: '"hello"',
-		message: 'Invalid input'
-	},
-	{
-		name: 'number',
-		json: '42',
-		message: 'Invalid input'
-	},
-	{
-		name: 'boolean',
-		json: 'true',
-		message: 'Invalid input'
-	},
-	{
-		name: 'null',
-		json: 'null',
-		message: 'Invalid input'
-	},
-	{
-		name: 'object',
-		json: '{}',
-		message: 'Invalid input'
-	},
-	{
-		name: 'empty array',
-		json: '[]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'prototype pollution',
-		json: '[{"__proto__":1},{}]',
-		message: 'Cannot parse an object with a `__proto__` property'
-	},
-	{
-		name: 'sparse array prototype pollution',
-		json: `[[${consts.SPARSE},1,"__proto__",{}]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array non-integer index',
-		json: `[[${consts.SPARSE},5,"foo",1]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array negative index',
-		json: `[[${consts.SPARSE},5,-1,1]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array out-of-bounds index',
-		json: `[[${consts.SPARSE},2,5,1]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array non-integer length',
-		json: `[[${consts.SPARSE},"abc"]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array negative length',
-		json: `[[${consts.SPARSE},-3]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array float length',
-		json: `[[${consts.SPARSE},1.5]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'sparse array float index',
-		json: `[[${consts.SPARSE},5,1.5,1]]`,
-		message: 'Invalid input'
-	},
-	{
-		name: 'prototype pollution via null-prototype object',
-		json: '[["null","__proto__",1],{}]',
-		message: 'Cannot parse an object with a `__proto__` property'
-	},
-	{
-		name: 'nested prototype pollution via null-prototype object',
-		json: '[{"data":1},["null","__proto__",2],{"polluted":3},true]',
-		message: 'Cannot parse an object with a `__proto__` property'
-	},
-	{
-		name: 'prototype pollution via Object wrapper',
-		json: '[["Object",{"__proto__":1}],{}]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'nested prototype pollution via Object wrapper',
-		json: '[{"wrapped":1},["Object",{"__proto__":2}],{}]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'bad index',
-		json: '[{"0":1,"toString":"push"},"hello"]',
-		message: 'Invalid input'
-	},
-	{
-		name: 'TypedArray self-reference',
-		json: '[["Uint8Array", 0]]',
-		message: 'Invalid input'
+		name: 'invalid BigInt',
+		json: '"$nabc"',
+		error: SyntaxError
 	},
 	{
 		name: 'custom reviver self-reference',
-		json: '[["Custom", 0]]',
+		json: '["$:Custom","$R0"]',
 		revivers: { Custom: (v) => v },
 		message: 'Invalid circular reference'
 	},
 	{
-		name: 'mutual TypedArray reference',
-		json: '[["Uint8Array", 1], ["Uint8Array", 0]]',
+		name: 'mutual custom reviver reference',
+		json: '["$:Custom",["$:Custom","$R0"]]',
+		revivers: { Custom: (v) => v },
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'boxed primitive that contains itself',
+		json: '["$#Object","$R0"]',
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'part of a buffer that is the view itself',
+		json: '["$#Uint8Array",["$R0",0,1]]',
+		message: 'Invalid circular reference'
+	},
+	{
+		name: 'custom reviver with too many arguments',
+		json: '["$:Custom",1,2]',
+		revivers: { Custom: (v) => v },
 		message: 'Invalid input'
 	}
 ];
@@ -1948,63 +2030,119 @@ test.each(invalid.map((t) => [t.name, t]))(
 );
 
 describe.each([{ tag: 'Object' }, { tag: 'Uint8Array' }, { tag: 'DataView' }])(
-	'$tag reference validation',
+	'$tag child validation',
 	({ tag }) => {
-		test.each([parse, unflatten].map((fn) => ({ fn })))(
-			'$fn.name rejects an index that cannot be coerced to a property key',
-			({ fn }) => {
-				const input = [[tag, { toString: null }]];
+		// a box holds whatever it is given. a view is given its buffer by
+		// `fromViewInfo`, which throws for anything that isn't an ArrayBuffer
+		if (tag !== 'Object') {
+			test.each([parse, unflatten].map((fn) => ({ fn })))(
+				'$fn.name rejects a child that is an object',
+				({ fn }) => {
+					const input = ['$#' + tag, { toString: null }];
+					assert.throws(() => fn(fn === parse ? JSON.stringify(input) : input), TypeError);
+				}
+			);
 
-				assert.throws(() => fn(fn === parse ? JSON.stringify(input) : input), {
-					name: 'Error',
-					message: 'Invalid input'
-				});
-			}
-		);
-
-		test('unflatten rejects a fractional index even when the property exists', () => {
-			const input = Object.assign([[tag, 1.5], 0], {
-				1.5: tag === 'Object' ? 42 : ['ArrayBuffer', 'AQID']
+			test('unflatten rejects a reference to a value of the wrong type', () => {
+				const input = [{}, ['$#' + tag, '$R1']];
+				assert.throws(() => unflatten(input), TypeError);
 			});
+		}
 
-			assert.throws(() => unflatten(input), { name: 'Error', message: 'Invalid input' });
-		});
+		test('unflatten rejects a child that is not an own property', () => {
+			const array = ['$#' + tag];
+			Object.setPrototypeOf(
+				array,
+				Object.assign(Object.create(Array.prototype), { 1: tag === 'Object' ? 42 : '$BAQID' })
+			);
 
-		test('unflatten rejects a non-array object with an inherited type tag', () => {
-			const input = [[tag, 1], Object.create({ 0: tag === 'Object' ? 'BigInt' : 'ArrayBuffer' })];
-
-			assert.throws(() => unflatten(input), { name: 'Error', message: 'Invalid input' });
+			assert.throws(() => unflatten(array), { name: 'Error', message: 'Invalid input' });
 		});
 	}
 );
 
-test.each(['undefined', 'array hole'])('unflatten rejects a boxed %s', (kind) => {
-	const input = [['Object', 1], undefined];
-	if (kind === 'array hole') delete input[1];
+test('unflatten ignores inherited properties', () => {
+	const input = Object.create({ inherited: '$u' });
+	input.own = '$N';
 
-	assert.throws(() => unflatten(input), { name: 'Error', message: 'Invalid input' });
+	const result = unflatten(input);
+
+	expect(Object.keys(result)).toEqual(['own']);
+	expect(result.own).toBe(NaN);
+	expect(Object.hasOwn(result, 'inherited')).toBe(false);
 });
 
-test.each(['["__proto__"]', '[["__proto__"]]', '[]', '{}', '0', 'true', 'null'])(
-	'rejects null-prototype object key %s',
-	(key) => {
-		const json = `[["null",${key},1],{"isAdmin":2},true]`;
-		const message = 'Cannot parse an object with a non-string key';
+test.each([
+	{ name: 'parse', read: (json) => parse(json) },
+	{ name: 'unflatten', read: (json) => unflatten(JSON.parse(json)) }
+])('$name ignores an enumerable key on Object.prototype', ({ read }) => {
+	let keys, inner;
 
-		assert.throws(
-			() => parse(json),
-			(error) => error.message === message
-		);
-		assert.throws(
-			() => unflatten(JSON.parse(json)),
-			(error) => error.message === message
-		);
+	// @ts-ignore
+	Object.prototype.polluted = '$u';
+
+	try {
+		const result = read('{"a":"$N","b":{"c":"$u"}}');
+		keys = Object.keys(result);
+		inner = Object.keys(result.b);
+	} finally {
+		// @ts-ignore
+		delete Object.prototype.polluted;
+	}
+
+	expect(keys).toEqual(['a', 'b']);
+	expect(inner).toEqual(['c']);
+});
+
+test.each([
+	{ name: 'the default operations', options: undefined },
+	{ name: 'custom operations', options: through_operations }
+])('unflatten leaves its input alone, with $name', ({ options }) => {
+	const author = { id: 1 };
+	const value = {
+		when: new Date(0),
+		list: [undefined],
+		plain: { nested: [1, { a: 2 }] },
+		author,
+		posts: [{ author }]
+	};
+
+	const input = JSON.parse(stringify(value));
+	const before = JSON.stringify(input);
+	const result = unflatten(input, undefined, options);
+
+	expect(JSON.stringify(input)).toBe(before);
+	expect(result).toEqual(value);
+	expect(result.posts[0].author).toBe(result.author);
+
+	// nothing is shared with the input, even where nothing had to be revived
+	expect(result).not.toBe(input);
+	expect(result.plain).not.toBe(input.plain);
+	expect(result.plain.nested).not.toBe(input.plain.nested);
+	expect(result.plain.nested[1]).not.toBe(input.plain.nested[1]);
+	expect(result.author).not.toBe(input.author);
+});
+
+test('unflatten can be given the same input twice', () => {
+	const input = JSON.parse(stringify({ when: new Date(0), missing: undefined }));
+
+	expect(unflatten(input)).toEqual(unflatten(input));
+	expect(unflatten(input).when).toBeInstanceOf(Date);
+});
+
+test.each(['[1]', '"x"', '0', 'true', 'null'])(
+	'rejects a null-prototype object that is %s',
+	(raw) => {
+		const json = `["$#null",${raw}]`;
+
+		assert.throws(() => parse(json), { name: 'Error', message: 'Invalid input' });
+		assert.throws(() => unflatten(JSON.parse(json)), { name: 'Error', message: 'Invalid input' });
 	}
 );
 
-test('rejects coerced __proto__ keys in nested null-prototype objects', () => {
-	const json = '[{"data":1},["null",["__proto__"],2],{"isAdmin":3},true]';
-	const message = 'Cannot parse an object with a non-string key';
+test('rejects __proto__ keys in nested null-prototype objects', () => {
+	const json = '{"data":["$#null",{"a":["$#null",{"__proto__":{"isAdmin":true}}]}]}';
+	const message = 'Cannot parse an object with a `__proto__` property';
 
 	assert.throws(
 		() => parse(json),
@@ -2046,10 +2184,6 @@ describe.each([uneval, stringify].map((fn) => ({ fn })))('$fn.name', ({ fn }) =>
 
 	test('throws for boxed Symbols', () => {
 		expect(() => fn(Object(Symbol('foo')))).toThrow();
-	});
-
-	test('throws for symbolic keys', () => {
-		expect(() => fn({ [Symbol()]: null })).toThrow();
 	});
 
 	test('throws for __proto__ keys', () => {
@@ -2102,18 +2236,6 @@ describe.each([uneval, stringify].map((fn) => ({ fn })))('$fn.name', ({ fn }) =>
 		expect(error.value).toBe(value);
 		expect(error.root).toBe(root);
 	});
-
-	test('reports symbolic-key diagnostic context', () => {
-		const symbolKey = Symbol('key');
-		const root = { [symbolKey]: 'value' };
-		const error = catch_error(() => fn(root));
-
-		expect(error.name).toEqual('DevalueError');
-		expect(error.message).toEqual('Cannot stringify POJOs with symbolic keys');
-		expect(error.path).toEqual('');
-		expect(error.value).toBe(root);
-		expect(error.root).toBe(root);
-	});
 });
 
 test('handles very sparse arrays efficiently', () => {
@@ -2145,7 +2267,7 @@ test.each(['empty', 'single', 'shared', 'cyclic'])(
 	(kind) => {
 		const length = 2 ** 32 - 1;
 		const index = length - 1;
-		const array = parse(kind === 'empty' ? `[[-7,${length}]]` : `[[-7,${length},${index},1],42]`);
+		const array = parse(kind === 'empty' ? `["$S",${length}]` : `["$S",${length},${index},42]`);
 
 		// Count property probes rather than relying on wall-clock timings. This
 		// also bounds the work if either traversal regresses to scanning holes.
@@ -2246,7 +2368,7 @@ test('uneval reports the path of invalid sparse array elements', () => {
 });
 
 test('ignores non-numeric array properties in dense encoding', () => {
-	// Dense path (few holes — array literal / HOLE encoding wins)
+	// Dense path (few holes — array literal / "$h" encoding wins)
 	const arr = [, 'a', , 'b'];
 	arr.foo = 'should be ignored';
 	arr.bar = 42;
@@ -2265,7 +2387,7 @@ test('ignores non-numeric array properties in dense encoding', () => {
 	expect(evaled[3]).toBe('b');
 	expect(!(0 in evaled)).toBeTruthy();
 
-	// stringify — should produce HOLE encoding, no mention of "foo" or "bar"
+	// stringify — should produce "$h" encoding, no mention of "foo" or "bar"
 	const json = stringify(arr);
 	expect(!json.includes('foo'), `stringify output should not contain "foo": ${json}`).toBeTruthy();
 	expect(!json.includes('bar'), `stringify output should not contain "bar": ${json}`).toBeTruthy();
@@ -2289,7 +2411,7 @@ test.each([{ arr: [1, , 3] }, { arr: [1, ,] }, { arr: [1, , , 4] }, { arr: [1, 2
 );
 
 test('ignores non-numeric array properties in sparse encoding', () => {
-	// Sparse path (very sparse — Object.assign / SPARSE encoding wins)
+	// Sparse path (very sparse — Object.assign / "$S" encoding wins)
 	const arr = [];
 	arr[1_000_000] = 'x';
 	arr.foo = 'should be ignored';
@@ -2313,7 +2435,7 @@ test('ignores non-numeric array properties in sparse encoding', () => {
 	expect(!(0 in evaled)).toBeTruthy();
 	expect(!('foo' in evaled)).toBeTruthy();
 
-	// stringify — should produce SPARSE encoding, no mention of "foo" or "bar"
+	// stringify — should produce "$S" encoding, no mention of "foo" or "bar"
 	const json = stringify(arr);
 	expect(!json.includes('foo'), `stringify output should not contain "foo": ${json}`).toBeTruthy();
 	expect(!json.includes('bar'), `stringify output should not contain "bar": ${json}`).toBeTruthy();
@@ -2346,24 +2468,23 @@ test('reconstructs a referenced typed array before it is used in a cycle', () =>
 
 test('rejects sparse array __proto__ pollution via parse', () => {
 	// Attempt to set __proto__ on an array via the sparse array encoding
-	const payload = JSON.stringify([[consts.SPARSE, 1, '__proto__', { polluted: true }]]);
+	const payload = JSON.stringify(['$S', 1, '__proto__', { polluted: true }]);
 	expect(() => parse(payload)).toThrow('Invalid input');
 });
 
 test('rejects sparse array __proto__ pollution via unflatten', () => {
 	// Same attack via unflatten (which receives already-parsed data)
-	const payload = [[consts.SPARSE, 1, '__proto__', { polluted: true }]];
+	const payload = ['$S', 1, '__proto__', { polluted: true }];
 	expect(() => unflatten(payload)).toThrow('Invalid input');
 });
 
-test('sparse array CPU exhaustion payload is rejected', () => {
+test('sparse array __proto__ chain payload is rejected', () => {
 	// Reproduction from reported vulnerability: builds deep __proto__ chains
 	// via sparse array encoding, causing expensive [[SetPrototypeOf]] calls.
 	const LAYERS = 49_000;
-	const data = [[consts.SPARSE, 0], 0, []];
-	for (let i = 3; i < 3 + LAYERS; i++) {
-		data.push([consts.SPARSE, 0, '__proto__', i - 1]);
-		data[0].push('__proto__', i);
+	const data = ['$S', 0];
+	for (let i = 0; i < LAYERS; i++) {
+		data.push('__proto__', ['$S', 0]);
 	}
 	const payload = JSON.stringify(data);
 
@@ -2374,7 +2495,7 @@ test('sparse array type confusion via __proto__ is blocked', () => {
 	// Reproduction from reported vulnerability: uses sparse array encoding to
 	// set __proto__ on an array, overwriting the prototype and allowing an
 	// attacker to control property values (e.g. spoofing .magnitude on a Vector).
-	const payload = `[[${consts.SPARSE},0,"x",1,"y",2,"magnitude",3,"__proto__",4],3,4,"nope",["Vector",5],[6,7],8,9]`;
+	const payload = '["$S",0,"x",3,"y",4,"magnitude","nope","__proto__",["$:Vector",[6,7]]]';
 
 	class Vector {
 		constructor(x, y) {
@@ -2391,9 +2512,8 @@ test('sparse array type confusion via __proto__ is blocked', () => {
 
 test('valid sparse array parses correctly', () => {
 	// Ensure the fix does not break legitimate sparse array round-tripping.
-	// devalue format: [root_entry, ...other_entries]
-	// [-7, 3, 0, 1, 2, 2] = sparse array of length 3, index 0 = entries[1], index 2 = entries[2]
-	const goodPayload = JSON.stringify([[consts.SPARSE, 3, 0, 1, 2, 2], 'a', 'c']);
+	// ["$S", 3, 0, "a", 2, "c"] = sparse array of length 3, index 0 = "a", index 2 = "c"
+	const goodPayload = JSON.stringify(['$S', 3, 0, 'a', 2, 'c']);
 	const result = parse(goodPayload);
 	expect(result).toBeInstanceOf(Array);
 	expect(result.length).toBe(3);
@@ -2403,12 +2523,12 @@ test('valid sparse array parses correctly', () => {
 	expect(Object.getPrototypeOf(result)).toBe(Array.prototype);
 });
 
-test('errors on out-of-bounds indices', () => {
-	expect(() => parse('[["Set",7]]')).toThrow('Invalid input');
+test('errors on out-of-bounds references', () => {
+	expect(() => parse('["$#Set",["$R7"]]')).toThrow('Invalid input');
 });
 
 // Regression test for a DoS vulnerability in sparse array parsing.
-// The SPARSE encoding is `[-7, length, idx, val, ...]`. Previously, `parse`
+// The sparse encoding is `["$S", length, idx, val, ...]`. Previously, `parse`
 // handled this by calling `new Array(length)`, which V8 eagerly allocates
 // a backing store for. A malicious payload containing many such arrays
 // — each claiming a huge length but carrying no actual data — could force
@@ -2421,33 +2541,27 @@ test('errors on out-of-bounds indices', () => {
 
 /**
  * Builds a payload shaped like:
- *   [ {k0:1, k1:2, ..., k(count-1):count},   // root object, references each sparse array
- *     [-7, perArrayLen, 0, count+1],         // sparse array #0: length = perArrayLen, index 0 -> values[count+1]
- *     [-7, perArrayLen, 0, count+1],         // sparse array #1
+ *   {
+ *     "k0": ["$S", perArrayLen, 0, 42],    // sparse array #0: length = perArrayLen, index 0 -> 42
+ *     "k1": ["$S", perArrayLen, 0, 42],    // sparse array #1
  *     ...
- *     42 ]                                   // values[count+1], placed at index 0 of each sparse array
+ *   }
  *
- * Hydrating the root object forces every sparse array to be hydrated,
- * which (without the fix) triggers `new Array(perArrayLen)` `count` times.
+ * Reviving the root object revives every sparse array, which (without the
+ * fix) triggers `new Array(perArrayLen)` `count` times.
  *
  * @param {number} count
  * @param {number} perArrayLen
  */
 function buildSparseDoSPayload(count, perArrayLen) {
-	let payload = '[{';
+	let payload = '{';
 
 	for (let i = 0; i < count; i += 1) {
 		if (i > 0) payload += ',';
-		payload += `"k${i}":${i + 1}`;
+		payload += `"k${i}":["$S",${perArrayLen},0,42]`;
 	}
 
 	payload += '}';
-
-	for (let i = 0; i < count; i += 1) {
-		payload += `,[${consts.SPARSE},${perArrayLen},0,${count + 1}]`;
-	}
-
-	payload += ',42]';
 	return payload;
 }
 
@@ -2535,67 +2649,80 @@ describe.each(Object.entries(fixtures))('stringifyAsync: %s', (_name, tests) => 
 
 // Async-specific tests
 describe('stringifyAsync: promises', () => {
-	test('resolves top-level promise', async () => {
-		const result = await stringifyAsync(Promise.resolve(42));
-		expect(result).toEqual(stringify(42));
+	/**
+	 * What `parse` gives back, with every promise replaced by what it resolved to
+	 * @param {any} value
+	 */
+	async function round_trip(value) {
+		return settle(parse(await stringifyAsync(value)));
+	}
+
+	test('a top-level promise comes back as a promise', async () => {
+		const result = parse(await stringifyAsync(Promise.resolve(42)));
+
+		expect(result).toBeInstanceOf(Promise);
+		expect(await result).toBe(42);
 	});
 
-	test('resolves promise to undefined', async () => {
-		const result = await stringifyAsync(Promise.resolve(undefined));
-		expect(result).toEqual(stringify(undefined));
-	});
-
-	test('resolves promise to null', async () => {
-		const result = await stringifyAsync(Promise.resolve(null));
-		expect(result).toEqual(stringify(null));
-	});
-
-	test('resolves promise to NaN', async () => {
-		const result = await stringifyAsync(Promise.resolve(NaN));
-		expect(result).toEqual(stringify(NaN));
+	test.each([
+		{ name: 'undefined', value: undefined },
+		{ name: 'null', value: null },
+		{ name: 'NaN', value: NaN },
+		{ name: '-0', value: -0 }
+	])('resolves promise to $name', async ({ value }) => {
+		expect(await parse(await stringifyAsync(Promise.resolve(value)))).toBe(value);
 	});
 
 	test('resolves nested promises in objects', async () => {
-		const result = await stringifyAsync({
-			a: Promise.resolve(1),
-			b: Promise.resolve('hello')
-		});
-		expect(result).toEqual(stringify({ a: 1, b: 'hello' }));
+		const result = parse(
+			await stringifyAsync({
+				a: Promise.resolve(1),
+				b: Promise.resolve('hello')
+			})
+		);
+
+		expect(result.a).toBeInstanceOf(Promise);
+		expect(result.b).toBeInstanceOf(Promise);
+		expect(await settle(result)).toEqual({ a: 1, b: 'hello' });
 	});
 
 	test('resolves promises in arrays', async () => {
-		const result = await stringifyAsync([Promise.resolve('a'), Promise.resolve('b')]);
-		expect(result).toEqual(stringify(['a', 'b']));
+		expect(await round_trip([Promise.resolve('a'), Promise.resolve('b')])).toEqual(['a', 'b']);
 	});
 
 	test('resolves promises in Sets', async () => {
-		const result = await stringifyAsync(new Set([Promise.resolve(1), Promise.resolve(2)]));
-		expect(result).toEqual(stringify(new Set([1, 2])));
+		expect(await round_trip(new Set([Promise.resolve(1), Promise.resolve(2)]))).toEqual(
+			new Set([1, 2])
+		);
 	});
 
 	test('resolves promises in Map values', async () => {
-		const result = await stringifyAsync(new Map([['key', Promise.resolve('value')]]));
-		expect(result).toEqual(stringify(new Map([['key', 'value']])));
+		expect(await round_trip(new Map([['key', Promise.resolve('value')]]))).toEqual(
+			new Map([['key', 'value']])
+		);
 	});
 
 	test('resolves deeply nested promises', async () => {
-		const result = await stringifyAsync({
-			a: { b: { c: Promise.resolve(42) } }
+		expect(await round_trip({ a: { b: { c: Promise.resolve(42) } } })).toEqual({
+			a: { b: { c: 42 } }
 		});
-		expect(result).toEqual(stringify({ a: { b: { c: 42 } } }));
 	});
 
-	test('deduplicates resolved values by identity', async () => {
+	test('keeps one promise in two places as one promise', async () => {
 		const obj = { x: 1 };
 		const promise = Promise.resolve(obj);
-		const result = await stringifyAsync([promise, promise]);
-		expect(result).toEqual(stringify([obj, obj]));
+		const result = parse(await stringifyAsync([promise, promise]));
+
+		expect(result[0]).toBe(result[1]);
+		expect(await result[0]).toEqual(obj);
 	});
 
 	test('handles thenables', async () => {
 		const thenable = { then: (resolve) => resolve(42) };
-		const result = await stringifyAsync(thenable);
-		expect(result).toEqual(stringify(42));
+		const result = parse(await stringifyAsync(thenable));
+
+		expect(result).toBeInstanceOf(Promise);
+		expect(await result).toBe(42);
 	});
 
 	test('propagates rejected promises', async () => {
@@ -2605,29 +2732,34 @@ describe('stringifyAsync: promises', () => {
 
 	test('resolves promise to complex value', async () => {
 		const complex = { date: new Date(1e12), set: new Set([1, 2]), arr: [3, 4] };
-		const result = await stringifyAsync(Promise.resolve(complex));
-		expect(result).toEqual(stringify(complex));
+		expect(await round_trip(Promise.resolve(complex))).toEqual(complex);
 	});
 
 	test('resolves mixed sync and async values', async () => {
-		const result = await stringifyAsync({
-			sync: 'hello',
-			async: Promise.resolve('world'),
-			nested: {
-				sync: 42,
-				async: Promise.resolve([1, 2, 3])
-			}
-		});
-		expect(result).toEqual(
-			stringify({
+		expect(
+			await round_trip({
 				sync: 'hello',
-				async: 'world',
+				async: Promise.resolve('world'),
 				nested: {
 					sync: 42,
-					async: [1, 2, 3]
+					async: Promise.resolve([1, 2, 3])
 				}
 			})
-		);
+		).toEqual({
+			sync: 'hello',
+			async: 'world',
+			nested: {
+				sync: 42,
+				async: [1, 2, 3]
+			}
+		});
+	});
+
+	test('a value with no promises is written as stringify writes it', async () => {
+		const value = { a: [1, new Date(0)], b: new Map([[1, 2]]) };
+		value.self = value;
+
+		expect(await stringifyAsync(value)).toBe(stringify(value));
 	});
 });
 
@@ -2696,6 +2828,65 @@ describe('stringifyAsync: errors', () => {
 });
 
 describe('circular references through custom types', () => {
+	const readers = [
+		{ name: 'parse', read: (json, revivers) => parse(json, revivers) },
+		{ name: 'unflatten', read: (json, revivers) => unflatten(JSON.parse(json), revivers) },
+		{
+			name: 'parse with operations',
+			read: (json, revivers) => parse(json, revivers, through_operations)
+		}
+	];
+
+	// the custom value is 0 and its payload is 1. the payload refers back to the
+	// value before its own last two elements have been revived
+	const json = '["$:Box",["first","$D0","$R0","$u",{"a":"$N"}]]';
+
+	test.each(readers)(
+		'$name: a reviver whose payload refers to its value is an error',
+		({ read }) => {
+			/** @type {any[]} */
+			const calls = [];
+			const Box = (payload) => (calls.push(payload), { payload });
+
+			expect(() => read(json, { Box })).toThrow('Invalid circular reference');
+			expect(calls).toEqual([]);
+		}
+	);
+
+	test.each(readers)(
+		'$name: a two-stage reviver is filled once, with the whole payload',
+		({ read }) => {
+			/** @type {any[]} */
+			const calls = [];
+
+			const result = read(json, {
+				Box: {
+					create: () => ({ payload: null }),
+					fill: (box, payload) => {
+						calls.push(payload.length);
+						box.payload = payload;
+					}
+				}
+			});
+
+			expect(calls).toEqual([5]);
+			expect(result.payload).toEqual(['first', new Date(0), result, undefined, { a: NaN }]);
+			expect(result.payload[2]).toBe(result);
+		}
+	);
+
+	test('a reviver is called once, with the whole payload', () => {
+		/** @type {any[]} */
+		const calls = [];
+		const shared = new Foo({ name: 'shared' });
+		const json = stringify([shared, shared], { Foo: (x) => x instanceof Foo && x.value });
+
+		const result = parse(json, { Foo: (value) => (calls.push(value), new Foo(value)) });
+
+		expect(calls).toEqual([{ name: 'shared' }]);
+		expect(result[0]).toBe(result[1]);
+	});
+
 	test('resolves circular reference through two custom types', () => {
 		const foo = new Foo({ name: 'outer' });
 		const bar = new Bar({ name: 'inner', ref: foo });
@@ -2705,26 +2896,18 @@ describe('circular references through custom types', () => {
 			Foo: (x) => x instanceof Foo && x.value,
 			Bar: (x) => x instanceof Bar && x.value
 		};
-		const fooCache = new WeakMap();
-		const barCache = new WeakMap();
 		const revivers = {
-			Foo: (x) => {
-				let inst = fooCache.get(x);
-				if (!inst) {
-					inst = Object.create(Foo.prototype);
-					fooCache.set(x, inst);
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			},
-			Bar: (x) => {
-				let inst = barCache.get(x);
-				if (!inst) {
-					inst = Object.create(Bar.prototype);
-					barCache.set(x, inst);
+			Bar: {
+				create: () => Object.create(Bar.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			}
 		};
 
@@ -2743,16 +2926,12 @@ describe('circular references through custom types', () => {
 		const reducers = {
 			Foo: (x) => x instanceof Foo && x.value
 		};
-		const fooCache = new WeakMap();
 		const revivers = {
-			Foo: (x) => {
-				let inst = fooCache.get(x);
-				if (!inst) {
-					inst = Object.create(Foo.prototype);
-					fooCache.set(x, inst);
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
 				}
-				inst.value = x;
-				return inst;
 			}
 		};
 
@@ -2761,6 +2940,29 @@ describe('circular references through custom types', () => {
 
 		expect(result instanceof Foo).toBeTruthy();
 		expect(result.value.ref).toBe(result);
+	});
+
+	test('a cycle through two custom types needs only one of them to be two-stage', () => {
+		const foo = new Foo({ name: 'outer' });
+		foo.value.ref = new Bar({ name: 'inner', ref: foo });
+
+		const json = stringify(foo, {
+			Foo: (x) => x instanceof Foo && x.value,
+			Bar: (x) => x instanceof Bar && x.value
+		});
+
+		const result = parse(json, {
+			Foo: {
+				create: () => Object.create(Foo.prototype),
+				fill: (inst, value) => {
+					inst.value = value;
+				}
+			},
+			Bar: (value) => new Bar(value)
+		});
+
+		expect(result.value.ref instanceof Bar).toBeTruthy();
+		expect(result.value.ref.value.ref).toBe(result);
 	});
 });
 
@@ -2798,3 +3000,21 @@ describe('circular references through custom types', () => {
 		});
 	});
 }
+
+describe('symbol keys', () => {
+	test('uneval skips symbol keys, as JSON.stringify does', () => {
+		const value = { a: 1, [Symbol('key')]: 2, nested: { [Symbol()]: () => {} } };
+		expect(uneval(value)).toBe('{a:1,nested:{}}');
+		expect(uneval(Object.assign(Object.create(null), { a: 1, [Symbol()]: 2 }))).toBe(
+			'{a:1,__proto__:null}'
+		);
+	});
+
+	test('stringify skips symbol keys, as JSON.stringify does', () => {
+		const value = { a: 1, [Symbol('key')]: 2, nested: { [Symbol()]: () => {} } };
+		expect(stringify(value)).toBe('{"a":1,"nested":{}}');
+		expect(stringify(Object.assign(Object.create(null), { a: 1, [Symbol()]: 2 }))).toBe(
+			'["$#null",{"a":1}]'
+		);
+	});
+});

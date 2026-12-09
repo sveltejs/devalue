@@ -58,16 +58,32 @@ import * as devalue from 'devalue';
 
 let obj = { message: 'hello' };
 
-let stringified = devalue.stringify(obj); // '[{"message":1},"hello"]'
+let stringified = devalue.stringify(obj); // '{"message":"hello"}'
 devalue.parse(stringified); // { message: 'hello' }
 
 obj.self = obj;
 
-stringified = devalue.stringify(obj); // '[{"message":1,"self":0},"hello"]'
+stringified = devalue.stringify(obj); // '{"message":"hello","self":"$R0"}'
 devalue.parse(stringified); // { message: 'hello', self: [Circular] }
 ```
 
 Use `stringify` and `parse` when evaluating JavaScript isn't an option (such as when sending untrusted data from client to server).
+
+#### Parsing untrusted input
+
+Because `parse` preserves repeated and cyclical references, a small payload can describe a value that is expensive for other code to work with. An array that is referenced a thousand times costs a few bytes each time in the payload, but code that copies or walks the parsed value — a schema validator, `JSON.stringify`, `structuredClone` — handles the whole array every time it is reached.
+
+Therefore, when parsing untrusted input (for example, data from the client being sent back to the server), use the `allowReferences: false` option. It rejects any payload that contains a reference, so the result has no repeated or cyclical values and what `parse` builds is no larger than the payload describes, just like with `JSON.parse`. On the sending side, pass the same option to `stringify` or `stringifyAsync`. Repeated values are then written out in full each time, and cyclical values throw:
+
+```js
+// client
+const serialized = devalue.stringify(data, undefined, { allowReferences: false });
+
+// server
+const value = devalue.parse(serialized, undefined, { allowReferences: false });
+```
+
+The option is also accepted by `unflatten`. Custom revivers and `operations` are not constrained by it: a reviver that returns something larger than its input, or the same object each time, is not covered, so avoid such revivers when parsing untrusted input. The declared length of a sparse array is not covered either.
 
 ### `stringifyAsync`
 
@@ -82,10 +98,14 @@ let obj = {
 };
 
 let stringified = await devalue.stringifyAsync(obj);
-devalue.parse(stringified); // { quick: 'data', slow: { ... } }
+
+let data = devalue.parse(stringified); // { quick: 'data', slow: Promise }
+await data.slow; // { ... }
 ```
 
-Promises are awaited and their resolved values are serialized. The output format is identical to `stringify`, so `parse` and `unflatten` work unchanged.
+A promise goes in and a promise comes out: wherever the value held a promise, the parsed value holds a promise for what it resolved to. `parse` and `unflatten` are still synchronous, and every promise they return has already been fulfilled. The same promise in two places comes back as one promise, a thenable comes back as a native promise, and a value with no promises in it is written exactly as `stringify` writes it.
+
+`stringifyAsync` attaches to each promise as soon as it finds it, so one that rejects while another is still pending is not left unhandled. Promises inside what another promise resolved to are found when that promise settles. It rejects with the first failure it sees, whether that is a promise that rejects or a value that cannot be serialized. Everything that is not behind a promise is read straight away, and what a promise resolved to is read when it settles, so changing the value afterwards has no effect on the output.
 
 ### `unflatten`
 
@@ -136,7 +156,7 @@ const stringified = devalue.stringify(new Vector(30, 40), {
   Vector: (value) => value instanceof Vector && [value.x, value.y]
 });
 
-console.log(stringified); // [["Vector",1],[2,3],30,40]
+console.log(stringified); // ["$:Vector",[30,40]]
 
 const vector = devalue.parse(stringified, {
   Vector: ([x, y]) => new Vector(x, y)
@@ -145,7 +165,23 @@ const vector = devalue.parse(stringified, {
 console.log(vector.magnitude()); // 50
 ```
 
-If a function passed to `stringify` returns a truthy value, it's treated as a match.
+If a function passed to `stringify` returns a truthy value, it's treated as a match. Reducers are only called on objects and functions, never on strings, numbers, booleans, BigInts, `null` or `undefined`.
+
+A reviver is called once, with the whole payload, so a custom value that contains itself (directly or through other values) can't be revived by a plain function: `parse` throws `Invalid circular reference`. For those types, use a two-stage reviver. `create` makes the value before its payload is read, so anything inside the payload that refers back to it gets that value, and `fill` completes it:
+
+```js
+const node = devalue.parse(stringified, {
+  Node: {
+    create: () => new Node(),
+    fill: (node, payload) => {
+      node.name = payload.name;
+      node.next = payload.next;
+    }
+  }
+});
+```
+
+A reviver is only ever given values of its own custom type. Built-in types such as `Map` and `Date` are always read as themselves, so a custom type can have any name, including `Map` or `Date`, without being mixed up with the built-in one.
 
 You can also use custom types with `uneval` by specifying a custom replacer:
 
@@ -167,15 +203,15 @@ Every introspection `stringify` performs on the value being serialized — prope
 
 This is useful in two situations:
 
-**Side-effect-free serialization.** By default, serializing a value can execute user code: getters and proxy traps fire during property reads, `Object.prototype.toString` consults (potentially getter-defined) `Symbol.toStringTag`, and patched prototype methods like `Date.prototype.toISOString` or `Map.prototype[Symbol.iterator]` are invoked. Deterministic or sandboxed runtimes can replace these operations with implementations based on captured intrinsics and property descriptors:
+**Side-effect-free serialization.** By default, serializing a value can execute user code: getters and proxy traps fire during property reads, `Object.prototype.toString` consults (potentially getter-defined) `Symbol.toStringTag`, and patched prototype methods like `Date.prototype.getTime` or `Map.prototype[Symbol.iterator]` are invoked. Deterministic or sandboxed runtimes can replace these operations with implementations based on captured intrinsics and property descriptors:
 
 ```js
-const originalToISOString = Date.prototype.toISOString;
+const originalGetTime = Date.prototype.getTime;
 
 const stringified = devalue.stringify(value, undefined, {
   operations: {
     // use a captured intrinsic instead of a (possibly patched) prototype method
-    toISOString: (date) => originalToISOString.call(date),
+    timeOf: (date) => originalGetTime.call(date),
 
     // read through descriptors so getters are never invoked
     get: (object, key) => {
@@ -217,14 +253,14 @@ The mirror image: `parse` and `unflatten` build every value through construction
 ```js
 const revived = devalue.parse(serialized, undefined, {
   operations: {
-    fromISOString: (iso) => new sandbox.Date(iso),
+    fromTime: (time) => new sandbox.Date(time),
     createMap: () => new sandbox.Map(),
     createObject: () => sandbox.makeObject()
   }
 });
 ```
 
-**Foreign-runtime revival.** `parse` never inspects the values it creates — it only passes them back into other operations — so the operations can build values inside another runtime and return opaque handles:
+**Foreign-runtime revival.** `parse` never inspects the values it creates — it only passes them back into other operations, including `isThenable` for what each promise resolved to — so the operations can build values inside another runtime and return opaque handles:
 
 ```js
 const rootHandle = devalue.parse(serialized, undefined, {

@@ -1,4 +1,4 @@
-import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN } from './constants.js';
+import { MAX_ARRAY_INDEX, MAX_ARRAY_LEN, ZERO } from './constants.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
 const reserved_names =
@@ -151,47 +151,23 @@ function escape_raw(char) {
 	return raw_escapes[char];
 }
 
+/**
+ * Escapes what `JSON.stringify` leaves raw. One byte strings cannot contain
+ * the separators, so the scans are cheap when there is nothing to do
+ * @param {string} json
+ */
+export function escape_json(json) {
+	return json.indexOf('<') === -1 && json.indexOf('\u2028') === -1 && json.indexOf('\u2029') === -1
+		? json
+		: json.replace(json_leaves_raw, escape_raw);
+}
+
 /** @param {string} str */
 export function stringify_string(str) {
 	// the common case: nothing to escape, no per-character work
 	if (!needs_escape.test(str) && is_well_formed(str)) return `"${str}"`;
 
 	return JSON.stringify(str).replace(json_leaves_raw, escape_raw);
-}
-
-// Property names repeat across the values of one call and across calls, so
-// their quoted form is cached. Names come from the data being serialized, so
-// the cache is bounded in both directions: only short names are kept, and the
-// cache is emptied once it holds 1024 of them. Longer names are quoted on
-// every visit, like every other string.
-const MAX_CACHED_KEY_LENGTH = 64;
-
-/** @type {Map<string, string>} */
-const quoted_keys = new Map();
-
-/** @param {string} key */
-export function quote_key(key) {
-	if (key.length > MAX_CACHED_KEY_LENGTH) return stringify_string(key);
-
-	let quoted = quoted_keys.get(key);
-
-	if (quoted === undefined) {
-		if (quoted_keys.size >= 1024) quoted_keys.clear();
-		quoted = stringify_string(key);
-		quoted_keys.set(key, quoted);
-	}
-
-	return quoted;
-}
-
-/** @param {Record<string | symbol, any>} object */
-export function enumerable_symbols(object) {
-	const symbols = Object.getOwnPropertySymbols(object);
-	// Own symbols always have a descriptor; the optional chain only satisfies the lib's
-	// `PropertyDescriptor | undefined` return type.
-	return symbols.length === 0
-		? symbols
-		: symbols.filter((symbol) => Object.getOwnPropertyDescriptor(object, symbol)?.enumerable);
 }
 
 const is_identifier = /^[a-zA-Z_$][a-zA-Z_$0-9]*$/;
@@ -220,10 +196,10 @@ export function is_valid_array_len(n) {
 /** @param {string} s */
 function is_valid_array_index_string(s) {
 	if (s.length === 0) return false;
-	if (s.length > 1 && s.charCodeAt(0) === 48) return false; // leading zero
+	if (s.length > 1 && s.charCodeAt(0) === ZERO) return false; // leading zero
 	for (let i = 0; i < s.length; i++) {
 		const c = s.charCodeAt(i);
-		if (c < 48 || c > 57) return false;
+		if (c < ZERO || c > ZERO + 9) return false;
 	}
 	// by this point we know it's a string of digits, but it has to be within
 	// the range of valid array indices
@@ -268,4 +244,27 @@ export function valid_array_indices(array) {
  */
 export function filter_array_indices(keys) {
 	return keys.slice(0, array_index_cut(keys));
+}
+
+/**
+ * The number written in `s` from `start` up to `end`. It has to be plain
+ * digits with no leading zero, which is also the fastest thing to read
+ * @param {string} s
+ * @param {number} start
+ * @param {number} end
+ * @returns {number} -1 if there is no such number
+ */
+export function digits(s, start, end) {
+	// no digits at all, or a leading zero
+	if (start >= end || (end - start > 1 && s.charCodeAt(start) === ZERO)) return -1;
+
+	let n = 0;
+
+	for (let i = start; i < end; i += 1) {
+		const digit = s.charCodeAt(i) - ZERO;
+		if (digit < 0 || digit > 9) return -1;
+		n = n * 10 + digit;
+	}
+
+	return n;
 }
