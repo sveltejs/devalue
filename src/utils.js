@@ -1,4 +1,8 @@
+/**
+ * @import { UnevalReplacer } from './types.js';
+ */
 import { ZERO } from './constants.js';
+import { js, JavaScriptSource } from './javascript-source.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
 const reserved_names =
@@ -85,6 +89,43 @@ export function is_plain_object(thing) {
 		Object.getPrototypeOf(proto) === null ||
 		Object.getOwnPropertyNames(proto).sort().join('\0') === object_proto_names
 	);
+}
+
+/**
+ * A replacer's result: one source, or two for a value written in two stages
+ * @typedef {JavaScriptSource | { create: JavaScriptSource, fill: JavaScriptSource }} Replacement
+ */
+
+/**
+ * Calls an `uneval` replacer and validates its result
+ * @param {any} thing
+ * @param {UnevalReplacer} replacer
+ * @returns {Replacement | null}
+ */
+export function call_replacer(thing, replacer) {
+	const fragment = replacer(thing, js);
+
+	if (fragment) {
+		if (
+			typeof fragment === 'object' &&
+			!JavaScriptSource.is_fragment(fragment) &&
+			'create' in fragment
+		) {
+			return {
+				create: JavaScriptSource.from(fragment.create),
+				// self renders as the variable that holds what create made
+				fill: JavaScriptSource.from(fragment.fill(js`${thing}`))
+			};
+		}
+
+		return JavaScriptSource.from(fragment);
+	}
+
+	if (fragment !== undefined && fragment !== null && fragment !== false) {
+		throw new TypeError('Invalid uneval replacer result');
+	}
+
+	return null;
 }
 
 /** @param {any} thing */
