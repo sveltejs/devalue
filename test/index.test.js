@@ -10,7 +10,8 @@ import {
 	stringifyAsync,
 	regexpReplacer,
 	regexpReducer,
-	regexpReviver
+	regexpReviver,
+	DevalueError
 } from '../src/index.js';
 import { escape_json } from '../src/utils.js';
 import { settle } from './settle.js';
@@ -1592,12 +1593,158 @@ describe('uneval: custom source', () => {
 					item instanceof Atomic ? js`Object.assign(new Atomic(),{other:${item.other}})` : undefined
 				)
 			);
-			expect(error).toMatchObject({
-				name: 'RangeError',
-				message: 'Maximum call stack size exceeded'
-			});
+			expect(error).toBeInstanceOf(DevalueError);
+			expect(error.message).toBe(
+				'Cannot stringify a custom value that refers to itself — return `{ create, fill }` from the replacer instead'
+			);
+
+			const source = uneval(value, (item, js) =>
+				item instanceof Atomic
+					? { create: js`new Atomic()`, fill: js`${item}.other=${item.other}` }
+					: undefined
+			);
+			const result = vm.runInNewContext(source, { Atomic });
+			expect(result).toBeInstanceOf(Atomic);
+			expect(result.other.other).toBe(result);
+			if (kind === 'mutual') expect(result.other).not.toBe(result);
 		}
 	);
+
+	describe('two-stage replacers', () => {
+		class Node {
+			constructor(name = '', next = null) {
+				this.name = name;
+				this.next = next;
+			}
+		}
+
+		/** @type {import('../src/types.js').UnevalReplacer} */
+		const replacer = (value, js) =>
+			value instanceof Node && {
+				create: js`new Node(${value.name})`,
+				fill: js`${value}.next=${value.next}`
+			};
+
+		const run = (value) => vm.runInNewContext(uneval(value, replacer), { Node });
+
+		test('a value that contains itself', () => {
+			const node = new Node('a');
+			node.next = node;
+
+			expect(uneval(node, replacer)).toBe('(function(){let a=new Node("a");a.next=a;return a}())');
+			const result = run(node);
+			expect(result).toBeInstanceOf(Node);
+			expect(result.name).toBe('a');
+			expect(result.next).toBe(result);
+		});
+
+		test('two values that contain each other', () => {
+			const a = new Node('a');
+			const b = new Node('b', a);
+			a.next = b;
+
+			const [x, y] = run([a, b]);
+			expect(x.next).toBe(y);
+			expect(y.next).toBe(x);
+		});
+
+		test('a cycle through plain values', () => {
+			const node = new Node('a');
+			const holder = { list: [node], map: new Map([['self', node]]) };
+			node.next = holder;
+
+			const result = run(holder);
+			expect(result.list[0].next).toBe(result);
+			expect(result.map.get('self')).toBe(result.list[0]);
+		});
+
+		test('a value without a cycle, used more than once', () => {
+			const node = new Node('a', 5);
+			const [x, y] = run([node, node, new Set([node])]);
+			expect(x).toBe(y);
+			expect(x.next).toBe(5);
+		});
+
+		test('mixed with one-stage replacements', () => {
+			class Point {
+				constructor(x, y) {
+					this.x = x;
+					this.y = y;
+				}
+			}
+
+			const node = new Node('a');
+			node.next = [new Point(1, 2), node];
+
+			const source = uneval(node, (value, js) =>
+				value instanceof Point ? js`new Point(${value.x},${value.y})` : replacer(value, js)
+			);
+			const result = vm.runInNewContext(source, { Node, Point });
+			expect(result.next[0]).toEqual(new Point(1, 2));
+			expect(result.next[1]).toBe(result);
+		});
+
+		test('names in create and fill are reserved', () => {
+			const a = new Node('a');
+			a.next = a;
+
+			const source = uneval(
+				[a, a],
+				(value, js) =>
+					value instanceof Node && {
+						create: js`(() => { const a = new Node(); return a; })()`,
+						fill: js`${value}.next=${value.next}`
+					}
+			);
+			expect(source).not.toContain('let a=');
+			const [x, y] = vm.runInNewContext(source, { Node });
+			expect(x).toBe(y);
+			expect(x.next).toBe(x);
+		});
+
+		test('a one-stage replacement that refers to itself says where it is', () => {
+			const node = new Node('a');
+			node.next = node;
+
+			const error = catch_error(() =>
+				uneval({ list: [node] }, (value, js) =>
+					value instanceof Node ? js`new Node(${value.name},${value.next})` : undefined
+				)
+			);
+			expect(error).toBeInstanceOf(DevalueError);
+			expect(error.path).toBe('.list[0]');
+			expect(error.value).toBe(node);
+		});
+
+		test('create must not refer to the value', () => {
+			const node = new Node('a');
+			node.next = node;
+
+			const error = catch_error(() =>
+				uneval(
+					node,
+					(value, js) =>
+						value instanceof Node && { create: js`new Node(${value.next})`, fill: js`` }
+				)
+			);
+			expect(error).toBeInstanceOf(DevalueError);
+			expect(error.message).toBe(
+				'Cannot stringify a custom value whose `create` refers to the value itself'
+			);
+		});
+
+		test.each([
+			{ name: 'create is not a fragment', result: (js) => ({ create: 'new Node()', fill: js`` }) },
+			{ name: 'fill is not a fragment', result: (js) => ({ create: js`new Node()`, fill: '' }) },
+			{ name: 'fill is missing', result: (js) => ({ create: js`new Node()` }) }
+		])('rejects a two-stage result where $name', ({ result }) => {
+			const error = catch_error(() =>
+				uneval(new Node(), (value, js) => (value instanceof Node ? result(js) : undefined))
+			);
+			expect(error).toBeInstanceOf(TypeError);
+			expect(error.message).toBe('Invalid JavaScript fragment');
+		});
+	});
 	test.each([undefined, null, false])('accepts documented fallback %s', (fallback) => {
 		expect(uneval({ answer: 42 }, () => fallback)).toBe('{answer:42}');
 	});
