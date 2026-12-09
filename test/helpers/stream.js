@@ -72,7 +72,8 @@ export function client(globals = {}, { install = true } = {}) {
 				push(
 					...messages.map(([id, fn]) => [
 						id,
-						(/** @type {any} */ s, /** @type {any} */ n) => (states.set(id, s), fn(s, n))
+						(/** @type {any} */ s, /** @type {any} */ n) =>
+							(states.set(id, s), fn(s, n))
 					])
 				);
 		},

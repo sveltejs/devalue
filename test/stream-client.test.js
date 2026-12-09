@@ -250,7 +250,8 @@ describe('runtime', () => {
 
 		const settled = vi.fn();
 		const [, reject] = state.p[1];
-		state.p[1][1] = (/** @type {unknown} */ reason) => (settled(reason), reject(reason));
+		state.p[1][1] = (/** @type {unknown} */ reason) =>
+			(settled(reason), reject(reason));
 
 		const next = stream.tail.next();
 		controller.abort();
