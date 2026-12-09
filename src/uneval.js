@@ -16,6 +16,10 @@ import {
 } from './utils.js';
 
 const unsafe_chars = /[<\b\f\n\r\t\0\u2028\u2029]/g;
+
+const SELF =
+	'Cannot stringify a custom value that refers to itself — return `{ create, fill }` from the replacer instead';
+const CREATE = 'Cannot stringify a custom value whose `create` refers to the value itself';
 // Short strings have bounded escaping/output costs per reference.
 const MIN_STRING_LENGTH = 128;
 
@@ -38,6 +42,15 @@ export function uneval(value, replacer) {
 
 	/** @type {Map<any, JavaScriptSource>} */
 	const custom = new Map();
+
+	// depth counts values on the path that can be declared first to break a cycle
+	// a custom value met again at the depth it was entered at closes an unbreakable cycle
+	let depth = 0;
+	/** @type {Map<any, number>} */
+	const entered = new Map();
+
+	/** @type {Map<any, { create: JavaScriptSource, fill: JavaScriptSource }> | null} */
+	let two_stage = null;
 
 	/**
 	 * @param {string} message
@@ -75,6 +88,7 @@ export function uneval(value, replacer) {
 	function walk(thing) {
 		if (!is_primitive(thing)) {
 			if (seen.has(thing)) {
+				if (entered.get(thing) === depth) error(SELF, thing);
 				if (!names.has(thing)) names.set(thing, '');
 				return;
 			}
@@ -85,9 +99,31 @@ export function uneval(value, replacer) {
 				const fragment = replacer(thing, js);
 
 				if (fragment) {
+					if (
+						typeof fragment === 'object' &&
+						!JavaScriptSource.is_fragment(fragment) &&
+						'create' in fragment
+					) {
+						const create = JavaScriptSource.from(fragment.create);
+						// self renders as the variable that holds what create made
+						const fill = JavaScriptSource.from(fragment.fill(js`${thing}`));
+
+						// always declared so fill can refer to it by name
+						if (!names.has(thing)) names.set(thing, '');
+						(two_stage ??= new Map()).set(thing, { create, fill });
+						depth += 1;
+						create.visit(walk, reserved, templates);
+						fill.visit(walk, reserved, templates);
+						depth -= 1;
+						return;
+					}
+
 					const source = JavaScriptSource.from(fragment);
 					custom.set(thing, source);
+
+					entered.set(thing, depth);
 					source.visit(walk, reserved, templates);
+					entered.delete(thing);
 					return;
 				}
 
@@ -102,90 +138,9 @@ export function uneval(value, replacer) {
 
 			const type = get_type(thing);
 
-			switch (type) {
-				case 'BigInt':
-				case 'String':
-					walk(thing.valueOf());
-					return;
-
-				case 'RegExp':
-					error(`Cannot stringify a RegExp`, thing);
-
-				case 'Number':
-				case 'Boolean':
-				case 'Date':
-				case 'URL':
-				case 'URLSearchParams':
-					return;
-
-				case 'Array':
-					for (let i = 0; i < thing.length; i += 1) {
-						if (!Object.hasOwn(thing, i)) error(`Cannot stringify a sparse array`, thing);
-						keys.push(i);
-						walk(thing[i]);
-						keys.pop();
-					}
-					break;
-
-				case 'Set':
-					for (const value of thing) walk(value);
-					break;
-
-				case 'Map':
-					for (const [key, value] of thing) {
-						keys.push(MAP_KEY, key);
-						walk(key);
-						walk(value);
-						keys.pop();
-						keys.pop();
-					}
-					break;
-
-				case 'Int8Array':
-				case 'Uint8Array':
-				case 'Uint8ClampedArray':
-				case 'Int16Array':
-				case 'Uint16Array':
-				case 'Float16Array':
-				case 'Int32Array':
-				case 'Uint32Array':
-				case 'Float32Array':
-				case 'Float64Array':
-				case 'BigInt64Array':
-				case 'BigUint64Array':
-				case 'DataView':
-					// Buffer pools can contain unrelated, sensitive bytes.
-					if (!is_buffer(thing)) walk(thing.buffer);
-					return;
-
-				case 'ArrayBuffer':
-					return;
-
-				case 'Temporal.Duration':
-				case 'Temporal.Instant':
-				case 'Temporal.PlainDate':
-				case 'Temporal.PlainTime':
-				case 'Temporal.PlainDateTime':
-				case 'Temporal.PlainMonthDay':
-				case 'Temporal.PlainYearMonth':
-				case 'Temporal.ZonedDateTime':
-					return;
-
-				default:
-					if (!is_plain_object(thing)) {
-						error(`Cannot stringify arbitrary non-POJOs`, thing);
-					}
-
-					for (const key of Object.keys(thing)) {
-						if (key === '__proto__') {
-							error(`Cannot stringify objects with __proto__ keys`, thing);
-						}
-
-						keys.push(key);
-						walk(thing[key]);
-						keys.pop();
-					}
-			}
+			depth += 1;
+			walk_children(thing, type);
+			depth -= 1;
 		} else if (typeof thing === 'symbol') {
 			error(`Cannot stringify a Symbol primitive`, thing);
 		} else if (
@@ -194,6 +149,97 @@ export function uneval(value, replacer) {
 		) {
 			primitive_counts ??= new Map();
 			primitive_counts.set(thing, (primitive_counts.get(thing) || 0) + 1);
+		}
+	}
+
+	/**
+	 * @param {any} thing
+	 * @param {string} type
+	 */
+	function walk_children(thing, type) {
+		switch (type) {
+			case 'BigInt':
+			case 'String':
+				walk(thing.valueOf());
+				return;
+
+			case 'RegExp':
+				error(`Cannot stringify a RegExp`, thing);
+
+			case 'Number':
+			case 'Boolean':
+			case 'Date':
+			case 'URL':
+			case 'URLSearchParams':
+				return;
+
+			case 'Array':
+				for (let i = 0; i < thing.length; i += 1) {
+					if (!Object.hasOwn(thing, i)) error(`Cannot stringify a sparse array`, thing);
+					keys.push(i);
+					walk(thing[i]);
+					keys.pop();
+				}
+				break;
+
+			case 'Set':
+				for (const value of thing) walk(value);
+				break;
+
+			case 'Map':
+				for (const [key, value] of thing) {
+					keys.push(MAP_KEY, key);
+					walk(key);
+					walk(value);
+					keys.pop();
+					keys.pop();
+				}
+				break;
+
+			case 'Int8Array':
+			case 'Uint8Array':
+			case 'Uint8ClampedArray':
+			case 'Int16Array':
+			case 'Uint16Array':
+			case 'Float16Array':
+			case 'Int32Array':
+			case 'Uint32Array':
+			case 'Float32Array':
+			case 'Float64Array':
+			case 'BigInt64Array':
+			case 'BigUint64Array':
+			case 'DataView':
+				// Buffer pools can contain unrelated, sensitive bytes.
+				if (!is_buffer(thing)) walk(thing.buffer);
+				return;
+
+			case 'ArrayBuffer':
+				return;
+
+			case 'Temporal.Duration':
+			case 'Temporal.Instant':
+			case 'Temporal.PlainDate':
+			case 'Temporal.PlainTime':
+			case 'Temporal.PlainDateTime':
+			case 'Temporal.PlainMonthDay':
+			case 'Temporal.PlainYearMonth':
+			case 'Temporal.ZonedDateTime':
+				return;
+
+			default:
+				if (!is_plain_object(thing)) {
+					error(`Cannot stringify arbitrary non-POJOs`, thing);
+				}
+
+				for (const key of Object.keys(thing)) {
+					if (key === '__proto__') {
+						error(`Cannot stringify objects with __proto__ keys`, thing);
+					}
+
+					keys.push(key);
+					walk(thing[key]);
+					keys.pop();
+				}
 		}
 	}
 
@@ -222,7 +268,10 @@ export function uneval(value, replacer) {
 
 	// Reuse the traversal set to track declarations during serialization.
 	seen.clear();
-	const inlining = custom.size > 0 ? new Set() : null;
+	const inlining = custom.size > 0 || two_stage !== null ? new Set() : null;
+
+	// meeting one of these again means its create refers to it
+	const creating = new Set();
 
 	/** @type {Map<any, () => void>} */
 	const initializers = new Map();
@@ -239,6 +288,21 @@ export function uneval(value, replacer) {
 
 		if (name) {
 			if (!seen.has(thing)) {
+				if (creating.has(thing)) error(CREATE, thing);
+
+				const stages = two_stage?.get(thing);
+
+				if (stages) {
+					creating.add(thing);
+					const created = stages.create.render(stringify);
+					creating.delete(thing);
+
+					seen.add(thing);
+					statements.push(`let ${name}=${created}`);
+					statements.push(stages.fill.render(stringify));
+					return name;
+				}
+
 				if (is_primitive(thing)) {
 					seen.add(thing);
 					statements.push(`let ${name}=${stringify_cached_primitive(thing)}`);

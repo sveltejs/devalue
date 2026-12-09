@@ -79,7 +79,15 @@ export interface JavaScriptTag {
 export type UnevalReplacer = (
 	value: unknown,
 	js: JavaScriptTag
-) => JavaScriptFragment | false | null | void;
+) => JavaScriptFragment | TwoStageReplacement | false | null | void;
+
+/**
+ * create makes the value without referring to it, fill is given a reference to that value and completes it
+ */
+export interface TwoStageReplacement {
+	create: JavaScriptFragment;
+	fill: (self: JavaScriptFragment) => JavaScriptFragment;
+}
 
 /**
  * The introspection/extraction operations `stringify` performs on the value
