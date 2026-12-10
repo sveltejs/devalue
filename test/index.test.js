@@ -69,6 +69,18 @@ const fixtures = {
 			json: '-0.1'
 		},
 		{
+			name: 'number: positive exponent decimal',
+			value: 1e-7,
+			js: '1e-7',
+			json: '1e-7'
+		},
+		{
+			name: 'number: negative exponent decimal',
+			value: -1e-7,
+			js: '-1e-7',
+			json: '-1e-7'
+		},
+		{
 			name: 'number: NaN',
 			value: NaN,
 			js: 'NaN',
@@ -1084,10 +1096,16 @@ const exact_uneval_numbers = new Set([
 	'number: +Infinity',
 	'number: -Infinity',
 	'number: negative zero',
+	'number: positive decimal',
+	'number: negative decimal',
+	'number: positive exponent decimal',
+	'number: negative exponent decimal',
 	'Number: NaN',
 	'Number: +Infinity',
 	'Number: -Infinity',
-	'Number: negative zero'
+	'Number: negative zero',
+	'Number: positive decimal',
+	'Number: negative decimal'
 ]);
 
 /**
@@ -2438,6 +2456,22 @@ test('uneval ignores non-index properties on shared arrays', () => {
 	const result = (0, eval)(uneval([array, array]));
 	expect(result).toStrictEqual([[42], [42]]);
 	expect(result[0]).toBe(result[1]);
+});
+
+test('uneval reads arrays by index, not through a custom iterator', () => {
+	const array = [1, 2, 3];
+	array[Symbol.iterator] = function* () {
+		yield 'x';
+	};
+
+	class Sub extends Array {
+		*[Symbol.iterator]() {
+			yield 9;
+		}
+	}
+
+	expect(uneval(array)).toBe('[1,2,3]');
+	expect(uneval(Sub.from([1, 2]))).toBe('[1,2]');
 });
 
 test('does not create duplicate parameter names', () => {
