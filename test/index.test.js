@@ -69,6 +69,18 @@ const fixtures = {
 			json: '-0.1'
 		},
 		{
+			name: 'number: positive exponent decimal',
+			value: 1e-7,
+			js: '1e-7',
+			json: '1e-7'
+		},
+		{
+			name: 'number: negative exponent decimal',
+			value: -1e-7,
+			js: '-1e-7',
+			json: '-1e-7'
+		},
+		{
 			name: 'number: NaN',
 			value: NaN,
 			js: 'NaN',
@@ -1084,10 +1096,16 @@ const exact_uneval_numbers = new Set([
 	'number: +Infinity',
 	'number: -Infinity',
 	'number: negative zero',
+	'number: positive decimal',
+	'number: negative decimal',
+	'number: positive exponent decimal',
+	'number: negative exponent decimal',
 	'Number: NaN',
 	'Number: +Infinity',
 	'Number: -Infinity',
-	'Number: negative zero'
+	'Number: negative zero',
+	'Number: positive decimal',
+	'Number: negative decimal'
 ]);
 
 /**
