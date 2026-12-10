@@ -1,5 +1,11 @@
 import { describe, test, expect } from 'vitest';
-import { stringify, stringifyAsync, defaultStringifyOperations, parse } from '../src/index.js';
+import {
+	stringify,
+	stringifyAsync,
+	flatten,
+	defaultStringifyOperations,
+	parse
+} from '../src/index.js';
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -658,5 +664,116 @@ describe('tripwire operations (value is never touched)', () => {
 
 		expect(() => stringify(tripwire({ a: 1 }))).toThrow(/value touched directly/);
 		expect(tripwire_violations.length > 0).toBeTruthy();
+	});
+});
+
+describe('default fast path parity', () => {
+	test('matches defaultStringifyOperations on stable inputs', () => {
+		class Box {
+			/** @param {number} n */
+			constructor(n) {
+				this.n = n;
+			}
+		}
+
+		const sharedLong = 'shared-long-string-for-deduplication-check';
+		const ab = new Uint8Array([1, 2, 3, 4, 5, 6]).buffer;
+		const nullProto = Object.assign(Object.create(null), {
+			a: 1,
+			b: -0,
+			c: undefined,
+			d: '$escaped',
+			e: sharedLong
+		});
+
+		const sample = {
+			primitives: [true, false, null, undefined, 0, -0, 42, NaN, Infinity, -Infinity, 123n],
+			strings: ['', '$foo', 'normal', sharedLong, sharedLong],
+			nullProto,
+			date: new Date(1700000000000),
+			invalidDate: new Date(NaN),
+			url: new URL('https://example.com/path?a=1'),
+			params: new URLSearchParams('a=1&b=2'),
+			map: new Map([
+				['k1', 1],
+				['k2', sharedLong]
+			]),
+			set: new Set([1, 'two', sharedLong]),
+			ab,
+			u8: new Uint8Array(ab),
+			u8Slice: new Uint8Array(ab, 2, 3),
+			dv: new DataView(ab, 1, 4),
+			buf: Buffer.from([9, 8, 7]),
+			boxed: [Object(1), Object('x'), Object(true), Object(2n)],
+			custom: new Box(7)
+		};
+
+		const reducers = {
+			Box: (/** @type {any} */ v) => v instanceof Box && v.n
+		};
+
+		expect(stringify(sample, reducers)).toBe(
+			stringify(sample, reducers, { operations: defaultStringifyOperations })
+		);
+		expect(stringify(sample, reducers, { allowReferences: false })).toBe(
+			stringify(sample, reducers, {
+				allowReferences: false,
+				operations: defaultStringifyOperations
+			})
+		);
+		expect(flatten(sample, reducers)).toEqual(
+			flatten(sample, reducers, { operations: defaultStringifyOperations })
+		);
+	});
+
+	test('captures view byteOffset before running backing buffer reducer', () => {
+		const ab = new Uint8Array([10, 20, 30]).buffer;
+		const view = new Uint8Array(ab, 1, 2);
+		const reducers = {
+			AB: (/** @type {any} */ v) =>
+				v instanceof ArrayBuffer && Array.from(new Uint8Array(v.transfer()))
+		};
+		const revivers = {
+			AB: (/** @type {number[]} */ v) => new Uint8Array(v).buffer
+		};
+
+		const out = stringify(view, reducers);
+		const revived = parse(out, revivers);
+		expect(Array.from(revived)).toEqual([20, 30]);
+	});
+
+	test('captures null prototype before invoking getters', () => {
+		const obj = Object.create(null);
+		Object.defineProperty(obj, 'a', {
+			enumerable: true,
+			get() {
+				Object.setPrototypeOf(obj, Object.prototype);
+				return 1;
+			}
+		});
+
+		const out = stringify(obj);
+		const revived = parse(out);
+		expect(Object.getPrototypeOf(revived)).toBe(null);
+		expect(revived.a).toBe(1);
+	});
+
+	test('preserves error path on sparse arrays', () => {
+		// eslint-disable-next-line no-sparse-arrays
+		const value = { a: [1, , 2] };
+		let fastErr;
+		let opsErr;
+		try {
+			stringify(value);
+		} catch (e) {
+			fastErr = e;
+		}
+		try {
+			stringify(value, undefined, { operations: defaultStringifyOperations });
+		} catch (e) {
+			opsErr = e;
+		}
+		expect(/** @type {any} */ (fastErr).path).toBe(/** @type {any} */ (opsErr).path);
+		expect(/** @type {any} */ (fastErr).message).toBe(/** @type {any} */ (opsErr).message);
 	});
 });
