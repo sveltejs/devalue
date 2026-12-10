@@ -620,7 +620,6 @@ function stringify_primitive(thing) {
 	if (thing === void 0) return 'void 0';
 	if (thing === 0 && 1 / thing < 0) return '-0';
 	const str = String(thing);
-	// the first 0. is the leading zero, exponent forms start with a nonzero digit
 	if (type === 'number') return thing > -1 && thing < 1 ? str.replace('0.', '.') : str;
 	if (type === 'bigint') return thing + 'n';
 	return str;
