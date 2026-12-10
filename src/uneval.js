@@ -601,7 +601,7 @@ function safe_prop(key) {
 }
 
 /**
- * primitives that never get a name, so need no lookup
+ * whether the value is a number, boolean or short string, which is never hoisted into a variable
  * @param {any} thing
  */
 function is_simple(thing) {
