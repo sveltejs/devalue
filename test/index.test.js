@@ -2440,6 +2440,22 @@ test('uneval ignores non-index properties on shared arrays', () => {
 	expect(result[0]).toBe(result[1]);
 });
 
+test('uneval reads arrays by index, not through a custom iterator', () => {
+	const array = [1, 2, 3];
+	array[Symbol.iterator] = function* () {
+		yield 'x';
+	};
+
+	class Sub extends Array {
+		*[Symbol.iterator]() {
+			yield 9;
+		}
+	}
+
+	expect(uneval(array)).toBe('[1,2,3]');
+	expect(uneval(Sub.from([1, 2]))).toBe('[1,2]');
+});
+
 test('does not create duplicate parameter names', () => {
 	const foo = new Array(20000).fill(0).map((_, i) => i);
 	const bar = foo.map((_, i) => ({ [i]: foo[i] }));
