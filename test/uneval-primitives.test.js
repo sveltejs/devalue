@@ -8,16 +8,14 @@ describe('uneval: repeated primitives', () => {
 		['escaped string', (n) => '</script>\n"\\\0\u2028\u2029'.repeat(n)],
 		['bigint', (n) => BigInt('9'.repeat(n))]
 	])('%s', (_name, make_primitive) => {
-		test('output grows linearly when reserializing compact input', () => {
+		test('output grows linearly for an array of one repeated primitive', () => {
 			let previous_length = 0;
 
 			for (const n of [2000, 4000]) {
 				const primitive = make_primitive(n);
-				const encoded = JSON.stringify([
-					Array(n).fill(1),
-					typeof primitive === 'bigint' ? ['BigInt', String(primitive)] : primitive
-				]);
-				const value = parse(encoded);
+				// the size of the array if the primitive were only written once
+				const encoded = JSON.stringify([Array(n).fill(1), String(primitive)]);
+				const value = Array(n).fill(primitive);
 				const serialized = uneval(value);
 
 				assert.ok(serialized.length < encoded.length * 4);
@@ -64,8 +62,6 @@ describe('uneval: repeated primitives', () => {
 			const map = new Map([[primitive, primitive]]);
 			const set = new Set([primitive]);
 			const box = Object(primitive);
-			const sparse = [];
-			sparse[1000] = primitive;
 			const value = Object.assign(Object.create(null), {
 				primitive,
 				array,
@@ -75,8 +71,7 @@ describe('uneval: repeated primitives', () => {
 				set,
 				set_again: set,
 				box,
-				box_again: box,
-				sparse
+				box_again: box
 			});
 			value.self = value;
 
@@ -92,7 +87,6 @@ describe('uneval: repeated primitives', () => {
 			assert.ok(result.set.has(primitive));
 			assert.strictEqual(result.box, result.box_again);
 			assert.strictEqual(result.box.valueOf(), primitive);
-			assert.deepStrictEqual(result.sparse, sparse);
 		});
 	});
 

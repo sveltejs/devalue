@@ -19,15 +19,14 @@ describe.each([
 	{ name: 'stringifyAsync', fn: stringifyAsync },
 	{ name: 'uneval', fn: uneval }
 ])('$name error paths', ({ fn }) => {
-	test('reports sparse array indices and quoted keys', async () => {
+	test('reports array indices and quoted keys', async () => {
 		const invalid = () => {};
-		const array = [];
-		array[1000000] = { 0: { 'odd.key': invalid } };
+		const array = [1, 2, { 0: { 'odd.key': invalid } }];
 		const root = { array };
 
 		const error = await capture(fn, root);
 		expect(error).toBeInstanceOf(DevalueError);
-		expect(error.path).toBe('.array[1000000]["0"]["odd.key"]');
+		expect(error.path).toBe('.array[2]["0"]["odd.key"]');
 		expect(error.value).toBe(invalid);
 		expect(error.root).toBe(root);
 	});
@@ -57,6 +56,47 @@ describe.each([
 		const error = await capture(fn, root);
 		expect(error).toBeInstanceOf(DevalueError);
 		expect(error.path).toBe('.later.invalid');
+	});
+});
+
+describe.each([
+	{ name: 'default operations', options: undefined },
+	{ name: 'custom operations', options: { operations: {} } }
+])('stringifyAsync error paths after a promise, $name', ({ options }) => {
+	const invalid = () => {};
+
+	test.each([
+		{
+			name: 'a later key',
+			value: { a: Promise.resolve({ x: 1 }), b: { c: invalid } },
+			path: '.b.c'
+		},
+		{ name: 'a later index', value: [Promise.resolve([1]), [invalid]], path: '[1][0]' },
+		{
+			name: 'a later Map entry',
+			value: new Map([
+				['a', Promise.resolve(1)],
+				['b', new Map([[Promise.resolve('k'), invalid]])]
+			]),
+			path: '.get("b").get(...)'
+		},
+		{
+			name: 'inside what the promise resolved to',
+			value: { a: Promise.resolve({ x: [Promise.resolve(1), invalid] }), b: 1 },
+			path: '.a.x[1]'
+		},
+		{
+			name: 'after a promise nested in a later value',
+			value: { a: [Promise.resolve(1)], b: new Set([Promise.resolve(2)]), c: invalid },
+			path: '.c'
+		}
+	])('$name', async ({ value, path }) => {
+		const error = await capture((v) => stringifyAsync(v, undefined, options), value);
+
+		expect(error).toBeInstanceOf(DevalueError);
+		expect(error.path).toBe(path);
+		expect(error.value).toBe(invalid);
+		expect(error.root).toBe(value);
 	});
 });
 

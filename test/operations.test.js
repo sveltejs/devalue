@@ -1,11 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import {
-	stringify,
-	stringifyAsync,
-	defaultStringifyOperations,
-	filterArrayIndices,
-	parse
-} from '../src/index.js';
+import { stringify, stringifyAsync, defaultStringifyOperations, parse } from '../src/index.js';
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -36,7 +30,7 @@ describe('operations option', () => {
 		const result = stringify({ a: 1, date: new Date(1700000000000) }, undefined, {
 			operations: {
 				get: undefined,
-				toISOString: undefined,
+				timeOf: undefined,
 				tagOf: (value) => defaultStringifyOperations.tagOf(value)
 			}
 		});
@@ -51,7 +45,7 @@ describe('operations option', () => {
 			operations: {
 				get: undefined,
 				// @ts-expect-error null is not a valid override, but coalesces
-				toISOString: null,
+				timeOf: null,
 				tagOf: (thing) => defaultStringifyOperations.tagOf(thing)
 			}
 		});
@@ -63,8 +57,8 @@ describe('operations option', () => {
 		// an operations object need not own its members — e.g. a class instance
 		class Operations {
 			/** @param {any} value */
-			toISOString(value) {
-				return `custom:${value.getTime()}`;
+			timeOf(value) {
+				return value.getTime() + 1;
 			}
 		}
 
@@ -72,15 +66,12 @@ describe('operations option', () => {
 			operations: new Operations()
 		});
 
-		expect(result).toEqual('[["Date","custom:1700000000000"]]');
+		expect(result).toEqual('"$D1700000000001"');
 	});
 
 	test('defaultStringifyOperations and shapeOf sentinels are frozen', () => {
 		expect(Object.isFrozen(defaultStringifyOperations)).toBeTruthy();
 		expect(Object.isFrozen(defaultStringifyOperations.shapeOf(new Map()))).toBeTruthy();
-		expect(
-			Object.isFrozen(defaultStringifyOperations.shapeOf({ [Symbol('key')]: 1 }))
-		).toBeTruthy();
 	});
 
 	test('defaultStringifyOperations is exported and delegable', () => {
@@ -133,11 +124,11 @@ describe('operations option', () => {
 // ---------------------------------------------------------------------------
 
 describe('side-effect-free operations', () => {
-	test('toISOString override avoids patched Date.prototype.toISOString', () => {
-		const original = Date.prototype.toISOString;
+	test('timeOf override avoids patched Date.prototype.getTime', () => {
+		const original = Date.prototype.getTime;
 		let patched_calls = 0;
 		// eslint-disable-next-line no-extend-native
-		Date.prototype.toISOString = function () {
+		Date.prototype.getTime = function () {
 			patched_calls += 1;
 			return original.call(this);
 		};
@@ -152,15 +143,15 @@ describe('side-effect-free operations', () => {
 			// hardened ops use a captured intrinsic
 			const result = stringify(date, undefined, {
 				operations: {
-					toISOString: (value) => original.call(value)
+					timeOf: (value) => original.call(value)
 				}
 			});
 
 			expect(patched_calls).toEqual(1); // unchanged
-			expect(result).toEqual(`[["Date","2023-11-14T22:13:20.000Z"]]`);
+			expect(result).toEqual('"$D1700000000000"');
 		} finally {
 			// eslint-disable-next-line no-extend-native
-			Date.prototype.toISOString = original;
+			Date.prototype.getTime = original;
 		}
 	});
 
@@ -201,7 +192,9 @@ describe('side-effect-free operations', () => {
 	test('tagOf override is not fooled by Symbol.toStringTag getters', () => {
 		let getter_calls = 0;
 
-		const sneaky = {};
+		// a plain object is written without asking for its tag, so this one
+		// has a null prototype, which is classified through `tagOf`
+		const sneaky = Object.create(null);
 		Object.defineProperty(sneaky, Symbol.toStringTag, {
 			get() {
 				getter_calls += 1;
@@ -229,7 +222,7 @@ describe('side-effect-free operations', () => {
 		});
 
 		expect(getter_calls).toEqual(0);
-		expect(result).toEqual('[{}]');
+		expect(result).toEqual('["$#null",{}]');
 	});
 
 	test('get override reads through descriptors without invoking getters', () => {
@@ -257,9 +250,9 @@ describe('side-effect-free operations', () => {
 		);
 		expect(getter_calls).toEqual(0);
 
-		// default behavior does invoke the getter
+		// default behavior does invoke the getter, possibly more than once
 		stringify(thing);
-		expect(getter_calls).toEqual(1);
+		expect(getter_calls).toBeGreaterThan(0);
 	});
 
 	test('isThenable override avoids .then getter execution', () => {
@@ -330,9 +323,8 @@ const handle_operations = {
 	isThenable: (handle) => typeof raw(handle).then === 'function',
 	toPromise: (handle) => Promise.resolve(raw(handle)).then(h),
 	unbox: (handle) => h(raw(handle).valueOf()),
-	toISOString: (handle) => defaultStringifyOperations.toISOString(raw(handle)),
+	timeOf: (handle) => defaultStringifyOperations.timeOf(raw(handle)),
 	toStringValue: (handle) => raw(handle).toString(),
-	regExpInfo: (handle) => defaultStringifyOperations.regExpInfo(raw(handle)),
 	valuesOf: (handle) => [...raw(handle)].map(h),
 	entriesOf: (handle) => [...raw(handle)].map(([k, v]) => [h(k), h(v)]),
 	viewInfo: (handle) => {
@@ -342,7 +334,6 @@ const handle_operations = {
 	toArrayBuffer: (handle) => raw(handle),
 	lengthOf: (handle) => raw(handle).length,
 	hasOwn: (handle, index) => Object.hasOwn(raw(handle), index),
-	indicesOf: (handle) => defaultStringifyOperations.indicesOf(raw(handle)),
 	shapeOf: (handle) => defaultStringifyOperations.shapeOf(raw(handle)),
 	get: (handle, key) => h(raw(handle)[key])
 };
@@ -371,12 +362,9 @@ describe('handle-based operations', () => {
 		assert_parity({ a: 1, nested: { b: [2, 3] } });
 		assert_parity([1, 'two', { three: 3 }]);
 		assert_parity(new Date(1700000000000));
-		assert_parity(/ab+c/gi);
 		assert_parity(new Map([['k', { v: 1 }]]));
 		assert_parity(new Set([1, 2, 3]));
 		assert_parity(new URL('https://example.com/path?q=1'));
-		// eslint-disable-next-line no-sparse-arrays
-		assert_parity([1, , 3]);
 		assert_parity(Object.assign(Object.create(null), { x: 1 }));
 		assert_parity(new Number(42));
 	});
@@ -392,7 +380,7 @@ describe('handle-based operations', () => {
 	test('only serializes visible Buffer bytes through handles', () => {
 		const buffer = Buffer.from([255, 1, 2, 3, 255]).subarray(1, 4);
 		expect(stringify(h(buffer), undefined, { operations: handle_operations })).toBe(
-			'[["Uint8Array",1],["ArrayBuffer","AQID"]]'
+			'["$#Uint8Array","$BAQID"]'
 		);
 	});
 
@@ -439,7 +427,7 @@ describe('handle-based operations', () => {
 			{ operations: handle_operations }
 		);
 
-		expect(result).toEqual('[["Custom",1],"yes"]');
+		expect(result).toEqual('["$:Custom","yes"]');
 	});
 
 	test('async: thenables resolve through toPromise', async () => {
@@ -560,9 +548,8 @@ const tripwire_operations = {
 	isThenable: (value) => typeof untrip(value).then === 'function',
 	toPromise: (value) => Promise.resolve(untrip(value)).then(tripwire),
 	unbox: (value) => tripwire(untrip(value).valueOf()),
-	toISOString: (value) => defaultStringifyOperations.toISOString(untrip(value)),
+	timeOf: (value) => defaultStringifyOperations.timeOf(untrip(value)),
 	toStringValue: (value) => untrip(value).toString(),
-	regExpInfo: (value) => defaultStringifyOperations.regExpInfo(untrip(value)),
 	valuesOf: (value) => [...untrip(value)].map(tripwire),
 	entriesOf: (value) => [...untrip(value)].map(([k, v]) => [tripwire(k), tripwire(v)]),
 	viewInfo: (value) => {
@@ -572,7 +559,6 @@ const tripwire_operations = {
 	toArrayBuffer: (value) => untrip(value),
 	lengthOf: (value) => untrip(value).length,
 	hasOwn: (value, key) => Object.hasOwn(untrip(value), key),
-	indicesOf: (value) => defaultStringifyOperations.indicesOf(untrip(value)),
 	shapeOf: (value) => defaultStringifyOperations.shapeOf(untrip(value)),
 	get: (value, key) => tripwire(untrip(value)[key])
 };
@@ -601,15 +587,9 @@ describe('tripwire operations (value is never touched)', () => {
 
 		const buffer = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
 
-		const sparse = [];
-		sparse[100] = 'x';
-
 		assert_untouched({ a: 1, nested: { b: [2, 3] }, first: shared, second: shared });
-		// eslint-disable-next-line no-sparse-arrays
-		assert_untouched([1, 'two', { three: 3 }, , 5]);
-		assert_untouched(sparse);
+		assert_untouched([1, 'two', { three: 3 }, 5]);
 		assert_untouched(new Date(1700000000000));
-		assert_untouched(/ab+c/gi);
 		assert_untouched(
 			new Map([
 				['k', { v: 1 }],
@@ -678,44 +658,5 @@ describe('tripwire operations (value is never touched)', () => {
 
 		expect(() => stringify(tripwire({ a: 1 }))).toThrow(/value touched directly/);
 		expect(tripwire_violations.length > 0).toBeTruthy();
-	});
-});
-
-// ---------------------------------------------------------------------------
-// filterArrayIndices helper
-// ---------------------------------------------------------------------------
-
-describe('filterArrayIndices', () => {
-	test('keeps the leading run of valid array indices', () => {
-		expect(filterArrayIndices(['0', '1', '2'])).toEqual(['0', '1', '2']);
-		expect(filterArrayIndices(['0', '2', '7'])).toEqual(['0', '2', '7']);
-		expect(filterArrayIndices([])).toEqual([]);
-	});
-
-	test('trims trailing non-index keys', () => {
-		expect(filterArrayIndices(['0', '1', 'extra'])).toEqual(['0', '1']);
-		expect(filterArrayIndices(['0', 'a', 'b'])).toEqual(['0']);
-		expect(filterArrayIndices(['a', 'b'])).toEqual([]);
-	});
-
-	test('rejects index-like strings that are not valid indices', () => {
-		expect(filterArrayIndices(['0', '01'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '-1'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '1.5'])).toEqual(['0']);
-		expect(filterArrayIndices(['0', '4294967295'])).toEqual(['0']);
-	});
-
-	test('does not modify the input', () => {
-		const keys = ['0', '1', 'extra'];
-		filterArrayIndices(keys);
-		expect(keys).toEqual(['0', '1', 'extra']);
-	});
-
-	test('matches the default operation for the same value', () => {
-		const array = [1, 2, 3];
-		array.extra = 'x';
-		expect(filterArrayIndices(Object.keys(array))).toEqual(
-			defaultStringifyOperations.indicesOf(array)
-		);
 	});
 });

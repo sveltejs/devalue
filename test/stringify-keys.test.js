@@ -5,28 +5,28 @@ describe.each([
 	{ name: 'stringify', fn: stringify },
 	{ name: 'stringifyAsync', fn: stringifyAsync }
 ])('$name property names', ({ fn }) => {
-	test('escapes property names, also when served from the key cache', async () => {
+	test('escapes property names', async () => {
 		const object = { plain: 1, 'quote"': 2, 'angle<': 3, 'newline\n': 4 };
-		const expected = '[{"plain":1,"quote\\"":2,"angle\\u003C":3,"newline\\n":4},1,2,3,4]';
+		const expected = '{"plain":1,"quote\\"":2,"angle\\u003C":3,"newline\\n":4}';
 
 		expect(await fn(object)).toBe(expected);
 		expect(await fn(object)).toBe(expected);
 		expect(await fn(Object.assign(Object.create(null), object))).toBe(
-			'[["null","plain",1,"quote\\"",2,"angle\\u003C",3,"newline\\n",4],1,2,3,4]'
+			'["$#null",{"plain":1,"quote\\"":2,"angle\\u003C":3,"newline\\n":4}]'
 		);
 	});
 
-	test('quotes property names too long for the key cache', async () => {
+	test('escapes long property names', async () => {
 		const long = 'k'.repeat(65);
 		const object = { [long]: 1, [long + '"']: 2 };
-		const expected = `[{"${long}":1,"${long}\\"":2},1,2]`;
+		const expected = `{"${long}":1,"${long}\\"":2}`;
 
 		expect(await fn(object)).toBe(expected);
 		expect(await fn(object)).toBe(expected);
 		expect(parse(expected)).toEqual(object);
 	});
 
-	test('quotes more distinct property names than the key cache holds', async () => {
+	test('escapes many distinct property names', async () => {
 		const object = {};
 		for (let i = 0; i < 1500; i += 1) {
 			object[`key-${i}`] = i;
