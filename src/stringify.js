@@ -1,4 +1,4 @@
-/** @import { StringifyOptions } from './types.js' */
+/** @import { StreamOptions, StreamResult, StringifyOptions, WriterError, WriterFlushResult, WriterOptions } from './types.js' */
 import {
 	DevalueError,
 	MAP_KEY,
@@ -57,6 +57,576 @@ const SPARSE = 'Cannot stringify a sparse array';
 
 function noop() {}
 
+function deferred() {
+	/** @type {() => void} */
+	let resolve = noop;
+	/** @type {Promise<void>} */
+	const promise = new Promise((f) => {
+		resolve = () => f();
+	});
+	return { promise, resolve };
+}
+
+/**
+ * top level so callbacks only hold delivery, not the writer
+ * @param {{ current: ((number: number, thing: any, ok: boolean, value: any, ancestors: any[] | null) => void) | null }} delivery
+ * @param {Promise<any>} p
+ * @param {number} number
+ * @param {any} thing
+ * @param {any[] | null} ancestors
+ */
+function subscribe(delivery, p, number, thing, ancestors) {
+	p.then(
+		(resolved) => delivery.current?.(number, thing, true, resolved, ancestors),
+		(reason) => delivery.current?.(number, thing, false, reason, ancestors)
+	);
+}
+
+/**
+ * @param {{ current: ((number: number, thing: any, value: any, ancestors: any[] | null) => void) | null }} delivery
+ * @param {Promise<any>} p
+ * @param {number} number
+ * @param {any} thing
+ * @param {any[] | null} ancestors
+ */
+function subscribe_transform(delivery, p, number, thing, ancestors) {
+	p.then(
+		(transformed) => delivery.current?.(number, thing, transformed, ancestors),
+		() => delivery.current?.(number, thing, undefined, ancestors)
+	);
+}
+
+/**
+ * Stateful streaming writer that emits JSON chunks (`[start, id, value, ...]`).
+ * Supports multiple roots (`write`) sharing one reference table and promise
+ * sequence, with caller-controlled chunk boundaries (`flush` / `end`).
+ */
+export class Writer {
+	/** @type {ReturnType<typeof create_stream_writer>} */
+	#core;
+
+	/**
+	 * @param {Record<string, (value: any) => any>} [reducers]
+	 * @param {WriterOptions} [options]
+	 */
+	constructor(reducers, options) {
+		this.#core = create_stream_writer(reducers, options, false);
+	}
+
+	/** Number of promises sent that have not yet finished settling. */
+	get pending() {
+		return this.#core.pending();
+	}
+
+	/** Whether `end()` has been called. */
+	get done() {
+		return this.#core.ended();
+	}
+
+	/**
+	 * Walks and serializes `value` synchronously into the pending buffer.
+	 * Throws `DevalueError` if `value` cannot be serialized, rolling back any
+	 * partial state so the writer can continue.
+	 * @param {any} value
+	 */
+	write(value) {
+		this.#core.write(value);
+	}
+
+	/**
+	 * Resolves immediately if there is buffered data to flush or the writer has
+	 * ended; otherwise resolves the next time data is written, a promise settles,
+	 * or `end()` is called. Does not flush anything itself.
+	 * @returns {Promise<void>}
+	 */
+	changed() {
+		return this.#core.changed();
+	}
+
+	/**
+	 * Resolves immediately if `pending === 0` or the writer has ended; otherwise
+	 * resolves once every currently pending promise (and any promises discovered
+	 * inside their results, plus async `transformError` calls) has settled.
+	 * @returns {Promise<void>}
+	 */
+	settled() {
+		return this.#core.settled();
+	}
+
+	/**
+	 * Returns one chunk containing everything written or settled since the last
+	 * flush (or `''` if nothing was buffered), plus any serialization errors from
+	 * settled promises.
+	 * @returns {WriterFlushResult}
+	 */
+	flush() {
+		return /** @type {WriterFlushResult} */ (this.#core.flush());
+	}
+
+	/**
+	 * Emits the final chunk (including any buffered entries plus `"$."` when
+	 * `pending === 0` or `"$!"` when promises remain pending), detaches pending
+	 * promise handlers, and frees internal tables.
+	 * @returns {WriterFlushResult}
+	 */
+	end() {
+		return /** @type {WriterFlushResult} */ (this.#core.end());
+	}
+}
+
+/**
+ * Stream a value as JSON text chunks that can be read with `devalue.Reader`.
+ * `head` is produced synchronously; `tail` yields subsequent chunks as promises
+ * settle and is empty when `value` contains no promises.
+ * @param {any} value
+ * @param {Record<string, (value: any) => any>} [reducers]
+ * @param {StreamOptions} [options]
+ * @returns {StreamResult<string>}
+ */
+export function stringifyStream(value, reducers, options) {
+	return /** @type {StreamResult<string>} */ (create_stream(value, reducers, options, false));
+}
+
+/**
+ * Stream a value as JSON-ready arrays (like `flatten`) that can be read with
+ * `devalue.Reader`. `head` is produced synchronously; `tail` yields subsequent
+ * chunks as promises settle and is empty when `value` contains no promises.
+ * @param {any} value
+ * @param {Record<string, (value: any) => any>} [reducers]
+ * @param {StreamOptions} [options]
+ * @returns {StreamResult<unknown[]>}
+ */
+export function flattenStream(value, reducers, options) {
+	return /** @type {StreamResult<unknown[]>} */ (create_stream(value, reducers, options, true));
+}
+
+/**
+ * @param {any} value
+ * @param {Record<string, (value: any) => any> | undefined} reducers
+ * @param {StreamOptions | undefined} options
+ * @param {boolean} flat
+ * @returns {StreamResult<any>}
+ */
+function create_stream(value, reducers, options, flat) {
+	const signal = options?.signal;
+	if (signal?.aborted) throw signal.reason;
+
+	const core = create_stream_writer(reducers, options, flat);
+
+	try {
+		core.write(value);
+	} catch (error) {
+		core.end();
+		throw error;
+	}
+
+	if (signal?.aborted) {
+		core.end();
+		throw signal.reason;
+	}
+
+	if (core.pending() === 0) {
+		const { chunk: head } = core.end();
+		const empty = /** @type {AsyncIterable<any>} */ ({
+			[Symbol.asyncIterator]() {
+				return {
+					next: () => Promise.resolve({ value: undefined, done: true }),
+					return: () => Promise.resolve({ value: undefined, done: true }),
+					[Symbol.asyncIterator]() {
+						return this;
+					}
+				};
+			}
+		});
+		return { head, tail: empty };
+	}
+
+	const { chunk: head } = core.flush();
+	let aborted = false;
+	/** @type {any} */
+	let aborted_chunk = null;
+
+	const on_abort = () => {
+		if (aborted || core.ended()) return;
+		aborted = true;
+		aborted_chunk = core.end().chunk;
+	};
+
+	signal?.addEventListener('abort', on_abort, { once: true });
+
+	const cleanup = () => {
+		signal?.removeEventListener('abort', on_abort);
+		if (!core.ended()) core.end();
+	};
+
+	/** @type {AsyncIterableIterator<any> | null} */
+	let iterator = null;
+
+	const tail = /** @type {AsyncIterable<any>} */ ({
+		[Symbol.asyncIterator]() {
+			if (iterator !== null) return iterator;
+
+			async function* generate() {
+				try {
+					while (true) {
+						if (aborted) {
+							if (aborted_chunk !== null) {
+								const chunk = aborted_chunk;
+								aborted_chunk = null;
+								yield chunk;
+							}
+							return;
+						}
+
+						if (core.pending() === 0) {
+							if (!core.ended()) yield core.end().chunk;
+							return;
+						}
+
+						if (core.has_buffered()) {
+							yield core.flush().chunk;
+							continue;
+						}
+
+						await core.changed();
+					}
+				} finally {
+					cleanup();
+				}
+			}
+
+			const gen = generate();
+			iterator = {
+				next: () => gen.next(),
+				return: async () => {
+					cleanup();
+					return gen.return(undefined);
+				},
+				[Symbol.asyncIterator]() {
+					return /** @type {AsyncIterableIterator<any>} */ (iterator);
+				}
+			};
+			return iterator;
+		}
+	});
+
+	return { head, tail };
+}
+
+/**
+ * @typedef {{
+ *   write: (thing: any) => void;
+ *   flush: () => { chunk: any, errors: WriterError[] };
+ *   end: () => { chunk: any, errors: WriterError[] };
+ *   changed: () => Promise<void>;
+ *   settled: () => Promise<void>;
+ *   pending: () => number;
+ *   ended: () => boolean;
+ *   has_buffered: () => boolean;
+ * }} StreamCore
+ */
+
+/**
+ * @typedef {{
+ *   write: (thing: any, id: number, ancestors: any[] | null) => void;
+ *   settled: () => Promise<void> | undefined;
+ *   finish: () => any;
+ * }} BatchCore
+ */
+
+/**
+ * @typedef {{
+ *   seen: Map<any, number>;
+ *   seen_strings: Map<string, number>;
+ *   promise_ids: Map<any, number>;
+ *   added_seen: any[];
+ *   added_strings: string[];
+ *   added_promise_ids: any[];
+ *   staged_promises: Array<{ number: number, thing: any, ancestors: any[] | null }>;
+ *   run?: (thing: any, ancestors: any[] | null) => any;
+ *   get_count?: () => number;
+ *   get_promises?: () => number;
+ *   restore?: (c: number, p: number) => void;
+ *   to_promise?: (thing: any) => Promise<any>;
+ * }} StreamStage
+ */
+
+/**
+ * @param {Record<string, (value: any) => any> | undefined} reducers
+ * @param {WriterOptions | undefined} options
+ * @param {boolean} flat
+ * @returns {StreamCore}
+ */
+function create_stream_writer(reducers, options, flat) {
+	const references = options?.allowReferences ?? true;
+	const transform_error = options?.transformError;
+
+	/** @type {StreamStage} */
+	const stage = {
+		seen: new Map(),
+		seen_strings: new Map(),
+		promise_ids: new Map(),
+		added_seen: [],
+		added_strings: [],
+		added_promise_ids: [],
+		staged_promises: []
+	};
+
+	writer(undefined, reducers, options, true, flat, stage);
+
+	const run = /** @type {(thing: any, ancestors: any[] | null) => any} */ (stage.run);
+	const get_count = /** @type {() => number} */ (stage.get_count);
+	const get_promises = /** @type {() => number} */ (stage.get_promises);
+	const restore = /** @type {(c: number, p: number) => void} */ (stage.restore);
+	const to_promise = /** @type {(thing: any) => Promise<any>} */ (stage.to_promise);
+
+	/** @type {any[]} */
+	const buffer = [];
+	/** @type {WriterError[]} */
+	const stream_errors = [];
+	let chunk_start = 0;
+	let outstanding = 0;
+	let stream_ended = false;
+	/** @type {ReturnType<typeof deferred> | null} */
+	let change_deferred = null;
+	/** @type {ReturnType<typeof deferred> | null} */
+	let settled_deferred = null;
+
+	/** @type {{ current: ((number: number, thing: any, ok: boolean, value: any, ancestors: any[] | null) => void) | null }} */
+	const delivery = { current: null };
+	/** @type {{ current: ((number: number, thing: any, value: any, ancestors: any[] | null) => void) | null }} */
+	const transform_delivery = { current: null };
+
+	function notify_change() {
+		if (change_deferred !== null) {
+			const d = change_deferred;
+			change_deferred = null;
+			d.resolve();
+		}
+	}
+
+	function notify_settled() {
+		if (settled_deferred !== null) {
+			const d = settled_deferred;
+			settled_deferred = null;
+			d.resolve();
+		}
+	}
+
+	function decrement_outstanding() {
+		if ((outstanding -= 1) === 0) notify_settled();
+	}
+
+	/**
+	 * @param {any} thing
+	 * @param {number} id
+	 * @param {any[] | null} ancestors
+	 */
+	function write_entry(thing, id, ancestors) {
+		const saved_count = get_count();
+		const saved_promises = get_promises();
+		stage.added_seen.length = 0;
+		stage.added_strings.length = 0;
+		stage.added_promise_ids.length = 0;
+		stage.staged_promises.length = 0;
+
+		/** @type {any} */
+		let out;
+
+		try {
+			out = run(thing, ancestors);
+		} catch (e) {
+			restore(saved_count, saved_promises);
+			for (let i = 0; i < stage.added_seen.length; i += 1) stage.seen.delete(stage.added_seen[i]);
+			for (let i = 0; i < stage.added_strings.length; i += 1) {
+				stage.seen_strings.delete(stage.added_strings[i]);
+			}
+			for (let i = 0; i < stage.added_promise_ids.length; i += 1) {
+				stage.promise_ids.delete(stage.added_promise_ids[i]);
+			}
+			stage.added_seen.length = 0;
+			stage.added_strings.length = 0;
+			stage.added_promise_ids.length = 0;
+			stage.staged_promises.length = 0;
+			throw e;
+		}
+
+		stage.added_seen.length = 0;
+		stage.added_strings.length = 0;
+		stage.added_promise_ids.length = 0;
+
+		if (stream_ended) {
+			stage.staged_promises.length = 0;
+			return;
+		}
+
+		buffer.push(id, out);
+
+		if (stage.staged_promises.length > 0) {
+			const to_subscribe = stage.staged_promises.slice();
+			stage.staged_promises.length = 0;
+			for (let i = 0; i < to_subscribe.length; i += 1) {
+				const entry = to_subscribe[i];
+				outstanding += 1;
+				subscribe(delivery, to_promise(entry.thing), entry.number, entry.thing, entry.ancestors);
+			}
+		}
+	}
+
+	/**
+	 * @param {number} number
+	 * @param {any} thing
+	 * @param {any} transformed
+	 * @param {any[] | null} ancestors
+	 */
+	function handle_transformed(number, thing, transformed, ancestors) {
+		if (stream_ended) return;
+
+		if (transformed === undefined) {
+			buffer.push(-number, flat ? '$E' : '"$E"');
+		} else {
+			try {
+				write_entry(transformed, -number, ancestors);
+			} catch (err) {
+				stream_errors.push({ promise: thing, error: err });
+				buffer.push(-number, flat ? '$E' : '"$E"');
+			}
+		}
+
+		decrement_outstanding();
+		notify_change();
+	}
+
+	/**
+	 * @param {number} number
+	 * @param {any} thing
+	 * @param {boolean} ok
+	 * @param {any} settled_value
+	 * @param {any[] | null} ancestors
+	 */
+	function handle_settlement(number, thing, ok, settled_value, ancestors) {
+		if (stream_ended) return;
+
+		if (ok) {
+			try {
+				write_entry(settled_value, number, ancestors);
+			} catch (err) {
+				stream_errors.push({ promise: thing, error: err });
+				buffer.push(-number, flat ? '$E' : '"$E"');
+			}
+
+			decrement_outstanding();
+			notify_change();
+			return;
+		}
+
+		if (transform_error === undefined) {
+			buffer.push(-number, flat ? '$E' : '"$E"');
+			decrement_outstanding();
+			notify_change();
+			return;
+		}
+
+		let transformed;
+		try {
+			transformed = transform_error(settled_value);
+		} catch {
+			buffer.push(-number, flat ? '$E' : '"$E"');
+			decrement_outstanding();
+			notify_change();
+			return;
+		}
+
+		if (transformed instanceof Promise) {
+			subscribe_transform(transform_delivery, transformed, number, thing, ancestors);
+		} else {
+			handle_transformed(number, thing, transformed, ancestors);
+		}
+	}
+
+	delivery.current = handle_settlement;
+	transform_delivery.current = handle_transformed;
+
+	/** @param {string | null} end_marker */
+	function build_chunk(end_marker) {
+		if (flat) {
+			/** @type {any[]} */
+			const out = [chunk_start];
+			for (let i = 0; i < buffer.length; i += 2) out.push(buffer[i], buffer[i + 1]);
+			if (end_marker !== null) out.push(end_marker);
+			return out;
+		}
+
+		let out = '[' + chunk_start;
+		for (let i = 0; i < buffer.length; i += 2) out += ',' + buffer[i] + ',' + buffer[i + 1];
+		if (end_marker !== null) out += ',"' + end_marker + '"';
+		return out + ']';
+	}
+
+	return {
+		write(thing) {
+			if (stream_ended) throw new Error('Stream has ended');
+			write_entry(thing, 0, null);
+			notify_change();
+		},
+		flush() {
+			const drained = stream_errors.length > 0 ? stream_errors.splice(0) : [];
+			if (buffer.length === 0) return { chunk: flat ? null : '', errors: drained };
+
+			const chunk = build_chunk(null);
+			buffer.length = 0;
+			chunk_start = references ? get_count() : 0;
+			return { chunk, errors: drained };
+		},
+		end() {
+			if (stream_ended) throw new Error('Stream has ended');
+			stream_ended = true;
+			delivery.current = null;
+			transform_delivery.current = null;
+
+			const marker = outstanding > 0 ? '$!' : '$.';
+			const chunk = build_chunk(marker);
+			const drained = stream_errors.length > 0 ? stream_errors.splice(0) : [];
+
+			buffer.length = 0;
+			stage.seen.clear();
+			stage.seen_strings.clear();
+			stage.promise_ids.clear();
+			outstanding = 0;
+
+			notify_settled();
+			notify_change();
+
+			return { chunk, errors: drained };
+		},
+		changed() {
+			if (buffer.length > 0 || stream_ended) return Promise.resolve();
+			change_deferred ??= deferred();
+			return change_deferred.promise;
+		},
+		settled() {
+			if (outstanding === 0 || stream_ended) return Promise.resolve();
+			settled_deferred ??= deferred();
+			return settled_deferred.promise;
+		},
+		pending: () => outstanding,
+		ended: () => stream_ended,
+		has_buffered: () => buffer.length > 0
+	};
+}
+
+/**
+ * @param {any} value
+ * @param {Record<string, (value: any) => any> | undefined} reducers
+ * @param {StringifyOptions | undefined} options
+ * @param {boolean} async
+ * @param {boolean} [flat]
+ * @returns {BatchCore}
+ */
+function create_batch_writer(value, reducers, options, async, flat = false) {
+	return /** @type {BatchCore} */ (writer(value, reducers, options, async, flat, null));
+}
+
 /**
  * Turn a value into a JSON string that can be parsed with `devalue.parse`
  * @param {any} value
@@ -64,7 +634,7 @@ function noop() {}
  * @param {StringifyOptions} [options]
  */
 export function stringify(value, reducers, options) {
-	const w = writer(value, reducers, options, false);
+	const w = create_batch_writer(value, reducers, options, false);
 	w.write(value, 0, null);
 
 	return w.finish();
@@ -79,7 +649,7 @@ export function stringify(value, reducers, options) {
  * @param {StringifyOptions} [options]
  */
 export async function stringifyAsync(value, reducers, options) {
-	const w = writer(value, reducers, options, true);
+	const w = create_batch_writer(value, reducers, options, true);
 	w.write(value, 0, null);
 
 	await w.settled();
@@ -98,7 +668,7 @@ export async function stringifyAsync(value, reducers, options) {
  * @returns {unknown}
  */
 export function flatten(value, reducers, options) {
-	const w = writer(value, reducers, options, false, true);
+	const w = create_batch_writer(value, reducers, options, false, true);
 	w.write(value, 0, null);
 
 	return w.finish();
@@ -116,7 +686,7 @@ export function flatten(value, reducers, options) {
  * @returns {Promise<unknown>}
  */
 export async function flattenAsync(value, reducers, options) {
-	const w = writer(value, reducers, options, true, true);
+	const w = create_batch_writer(value, reducers, options, true, true);
 	w.write(value, 0, null);
 
 	await w.settled();
@@ -130,11 +700,12 @@ export async function flattenAsync(value, reducers, options) {
  * values swapped in.
  * @param {any} value
  * @param {Record<string, (value: any) => any> | undefined} reducers
- * @param {StringifyOptions | undefined} options
+ * @param {WriterOptions | undefined} options
  * @param {boolean} async whether a promise is written, rather than an error
  * @param {boolean} [flat] whether the result is the value itself, rather than text
+ * @param {StreamStage | null} [stage] rollback/staging state when used by a streaming writer
  */
-function writer(value, reducers, options, async, flat = false) {
+function writer(value, reducers, options, async, flat = false, stage = null) {
 	const ops = merge_operations(defaults, options?.operations);
 	const references = options?.allowReferences ?? true;
 
@@ -145,10 +716,10 @@ function writer(value, reducers, options, async, flat = false) {
 	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => ({ tag: `$:${key}`, fn }));
 
 	/** @type {Map<any, number>} */
-	const seen = new Map();
+	const seen = stage !== null ? stage.seen : new Map();
 
 	/** @type {Map<string, number>} */
-	const seen_strings = new Map();
+	const seen_strings = stage !== null ? stage.seen_strings : new Map();
 
 	// the values on the way to the one being written, when `allowReferences` is `false`
 	/** @type {any[]} */
@@ -170,7 +741,7 @@ function writer(value, reducers, options, async, flat = false) {
 	let outstanding = 0;
 
 	/** @type {Map<any, number> | undefined} */
-	let promise_ids;
+	let promise_ids = stage !== null ? stage.promise_ids : undefined;
 
 	/** @type {Promise<void> | undefined} */
 	let done;
@@ -180,6 +751,8 @@ function writer(value, reducers, options, async, flat = false) {
 
 	/** @type {(error: any) => void} */
 	let failed = noop;
+
+	let root_value = value;
 
 	// The path to a value that can't be written, such as `.a[3].b`, is only
 	// worked out once one is found: `error` sets `failing`, and each array,
@@ -222,7 +795,7 @@ function writer(value, reducers, options, async, flat = false) {
 	function error(message, thing) {
 		failing = true;
 		trail.length = 0;
-		throw new DevalueError(message, [], thing, value);
+		throw new DevalueError(message, [], thing, root_value);
 	}
 
 	/**
@@ -235,7 +808,7 @@ function writer(value, reducers, options, async, flat = false) {
 			failing = false;
 
 			const inner = trail.slice();
-			const keys = path_to_root(current);
+			const keys = stage !== null ? [] : path_to_root(current);
 			for (let i = inner.length - 1; i >= 0; i -= 1) keys.push(inner[i]);
 
 			e.path = format_path(keys, (key) => {
@@ -308,7 +881,17 @@ function writer(value, reducers, options, async, flat = false) {
 		}
 
 		const number = (promises += 1);
-		if (references) (promise_ids ??= new Map()).set(id, number);
+		if (references) {
+			(promise_ids ??= new Map()).set(id, number);
+			if (stage !== null) stage.added_promise_ids.push(id);
+		}
+
+		const ancestors = references ? null : stack.slice();
+
+		if (stage !== null) {
+			stage.staged_promises.push({ number, thing, ancestors });
+			return '$P' + number;
+		}
 
 		if (done === undefined) {
 			done = new Promise((fulfil, reject) => {
@@ -324,7 +907,6 @@ function writer(value, reducers, options, async, flat = false) {
 		// where the promise is, for the path of an error and for cycles
 		promise_values[number] = thing;
 		promise_roots[number] = current;
-		const ancestors = references ? null : stack.slice();
 
 		outstanding += 1;
 
@@ -343,6 +925,27 @@ function writer(value, reducers, options, async, flat = false) {
 	}
 
 	/**
+	 * @param {any} thing
+	 * @param {any[] | null} ancestors
+	 */
+	function run(thing, ancestors) {
+		if (stage !== null) root_value = thing;
+		base64.length = 0;
+		stack.length = 0;
+		if (ancestors !== null) for (let i = 0; i < ancestors.length; i += 1) stack.push(ancestors[i]);
+
+		try {
+			// turned into text straight away, so that nothing is read again later.
+			// `flatten` leaves that to whoever calls `JSON.stringify` on the result
+			const raw = flat ? w(thing) : JSON.stringify(w(thing));
+			return flat ? raw : splice(raw);
+		} catch (e) {
+			base64.length = 0;
+			throw fail(e);
+		}
+	}
+
+	/**
 	 * Writes one root: the main root, or what a promise resolved to
 	 * @param {any} thing
 	 * @param {number} id 0 for the main root, and otherwise the number of the promise
@@ -351,22 +954,7 @@ function writer(value, reducers, options, async, flat = false) {
 	function write(thing, id, ancestors) {
 		current = id;
 		root_values[id] = thing;
-
-		stack.length = 0;
-		if (ancestors !== null) for (let i = 0; i < ancestors.length; i += 1) stack.push(ancestors[i]);
-
-		/** @type {any} */
-		let out;
-
-		try {
-			// turned into text straight away, so that nothing is read again later.
-			// `flatten` leaves that to whoever calls `JSON.stringify` on the result
-			out = flat ? w(thing) : JSON.stringify(w(thing));
-		} catch (e) {
-			throw fail(e);
-		}
-
-		roots.push({ out: flat ? out : splice(out), id });
+		roots.push({ out: run(thing, ancestors), id });
 	}
 
 	/** Resolves when every promise found has settled and been written */
@@ -380,6 +968,7 @@ function writer(value, reducers, options, async, flat = false) {
 			const n = seen_strings.get(s);
 			if (n !== undefined) return '$R' + n;
 			seen_strings.set(s, count++);
+			if (stage !== null) stage.added_strings.push(s);
 		}
 
 		return s.charCodeAt(0) === DOLLAR ? '$' + s : s;
@@ -555,8 +1144,10 @@ function writer(value, reducers, options, async, flat = false) {
 				const payload = custom[i].fn(thing);
 
 				if (payload) {
-					if (references) seen.set(id, count++);
-					else stack.push(id);
+					if (references) {
+						seen.set(id, count++);
+						if (stage !== null) stage.added_seen.push(id);
+					} else stack.push(id);
 
 					const written = w(payload);
 					if (!references) stack.pop();
@@ -585,8 +1176,10 @@ function writer(value, reducers, options, async, flat = false) {
 			return promise(thing, id);
 		}
 
-		if (references) seen.set(id, count++);
-		else stack.push(id);
+		if (references) {
+			seen.set(id, count++);
+			if (stage !== null) stage.added_seen.push(id);
+		} else stack.push(id);
 
 		/** @type {any} */
 		let out;
@@ -758,6 +1351,18 @@ function writer(value, reducers, options, async, flat = false) {
 
 		base64.length = 0;
 		return out + text.slice(last);
+	}
+
+	if (stage !== null) {
+		stage.run = run;
+		stage.get_count = () => count;
+		stage.get_promises = () => promises;
+		stage.restore = (c, p) => {
+			count = c;
+			promises = p;
+		};
+		stage.to_promise = (thing) => ops.toPromise(thing);
+		return;
 	}
 
 	return { write, settled, finish };

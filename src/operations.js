@@ -184,6 +184,8 @@ const parse_operations = {
 
 	isThenable: (value) => typeof value.then === 'function',
 
+	createError: (message) => new Error(message),
+
 	createSet: () => new Set(),
 
 	createMap: () => new Map(),
