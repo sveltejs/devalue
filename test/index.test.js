@@ -2828,6 +2828,35 @@ describe('circular references through custom types', () => {
 			expect(roundtripped.a[65535]).toBe(roundtripped.b[65535]);
 			expect(roundtripped.marker.custom).toBe(true);
 		});
+
+		test.each([
+			['Map', 113793],
+			['NaN', 116733],
+			['Set', 131509],
+			['URL', 139465]
+		])('does not name a variable `%s`', (_, index) => {
+			// repeated bigints that are too short to hoist still use up a name each,
+			// so the repeated string gets the name at `index`
+			const bigints = Array.from({ length: index }, (_, i) => BigInt(i));
+			const string = 'x'.repeat(200);
+			const value = {
+				bigints: [bigints, bigints.slice()],
+				strings: [string, string],
+				map: new Map([[1, 'one']]),
+				nan: NaN,
+				set: new Set([1]),
+				url: new URL('https://example.com/')
+			};
+
+			const serialized = uneval(value);
+			const roundtripped = new Function('return ' + serialized)();
+
+			expect(roundtripped.map).toEqual(new Map([[1, 'one']]));
+			expect(roundtripped.nan).toBeNaN();
+			expect(roundtripped.set).toEqual(new Set([1]));
+			expect(roundtripped.url.href).toBe('https://example.com/');
+			expect(roundtripped.strings).toEqual([string, string]);
+		});
 	});
 }
 
