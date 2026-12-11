@@ -432,10 +432,11 @@ export interface ParseOperations {
 
 	/**
 	 * Creates a pending promise, and the functions that settle it. A value
-	 * serialized with `stringifyAsync` is given one wherever it had a promise,
-	 * and `resolve` is called once, with what that promise resolved to,
-	 * before `parse` returns. `reject` isn't called yet: it is there so that
-	 * rejected promises can be supported later without a breaking change.
+	 * serialized with `stringifyAsync` or a streaming writer is given one
+	 * wherever it had a promise, and `resolve` or `reject` is called once it
+	 * settles. The promise is never touched otherwise, so an implementation is
+	 * responsible for keeping a rejection nobody awaits from becoming an
+	 * unhandled rejection, as the default does.
 	 */
 	createPromise(): { promise: any; resolve: (value: any) => void; reject: (reason: any) => void };
 
@@ -446,6 +447,12 @@ export interface ParseOperations {
 	 * with each other, directly or through a reviver, would never settle.
 	 */
 	isThenable(value: any): boolean;
+
+	/**
+	 * Creates a plain error used when a promise rejects with `"$E"` or when a
+	 * stream is aborted (`"$!"` or `reader.end()`).
+	 */
+	createError(message: string): any;
 
 	/**
 	 * Sets an element or property on a value created by `createArray`,
@@ -487,6 +494,7 @@ export interface DefaultParseOperations extends ParseOperations {
 		reject: (reason: any) => void;
 	};
 	isThenable(value: any): boolean;
+	createError(message: string): Error;
 	addValue(set: Set<any>, value: any): void;
 	addEntry(map: Map<any, any>, key: any, value: any): void;
 }
@@ -512,4 +520,62 @@ export interface ParseOptions {
 	 * Custom revivers and `operations` are not constrained by this option.
 	 */
 	allowReferences?: boolean;
+}
+
+/** Options for `Reader`. */
+export interface ReaderOptions extends ParseOptions {
+	/**
+	 * Called synchronously for each new root in a chunk (`id === 0`), in order,
+	 * before any `.then()` continuation for promises settled in the same chunk runs.
+	 */
+	receive?: (value: any) => void;
+
+	/**
+	 * Called once the stream has ended, either via `"$."` / `"$!"` in a chunk
+	 * or via `reader.end()`.
+	 */
+	done?: () => void;
+}
+
+/** Options for `Writer`. */
+export interface WriterOptions extends StringifyOptions {
+	/**
+	 * Turns a rejected promise's reason into the value to send to the reader.
+	 * May return a promise. Returning `undefined`, throwing, or returning an
+	 * unserializable value sends the generic `"$E"` rejection instead.
+	 * Without this option, rejected promises always send `"$E"`.
+	 */
+	transformError?: (error: unknown) => unknown;
+}
+
+/** Options for `stringifyStream` and `flattenStream`. */
+export interface StreamOptions extends WriterOptions {
+	/**
+	 * An `AbortSignal` that stops the stream. If already aborted, or aborted
+	 * while walking the head, the call throws `signal.reason`. Otherwise the
+	 * tail yields a final abort chunk (`"$!"`) and finishes.
+	 */
+	signal?: AbortSignal;
+}
+
+/** A promise whose resolved value or transformed error could not be serialized. */
+export interface WriterError {
+	promise: Promise<unknown>;
+	error: unknown;
+}
+
+/** The result of `writer.flush()` or `writer.end()`. */
+export interface WriterFlushResult {
+	/** The JSON chunk text, or `''` if nothing was buffered since the last flush. */
+	chunk: string;
+	/** Errors from resolved values or transformed errors that could not be serialized. */
+	errors: WriterError[];
+}
+
+/** The result of `stringifyStream` or `flattenStream`. */
+export interface StreamResult<T = string> {
+	/** The first chunk, produced synchronously. */
+	head: T;
+	/** Subsequent chunks as promises settle. Empty if the head had no promises. */
+	tail: AsyncIterable<T>;
 }

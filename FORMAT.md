@@ -1,18 +1,19 @@
 # The devalue format
 
-This document describes the text that `stringify` and `stringifyAsync` write and that `parse` and `unflatten` read. It is written for someone who wants to build their own reader or writer, in JavaScript or in another language.
+This document describes the text that `stringify` and `stringifyAsync` write and that `parse` and `unflatten` read, and the chunks that a stream is sent in (see [Streaming](#streaming)). It is written for someone who wants to build their own reader or writer, in JavaScript or in another language.
 
 `unflatten` reads the same format from a value that has already been through `JSON.parse`, which is useful when devalue's output is one part of a larger JSON document. `flatten` and `flattenAsync` give that value on the writing side: `JSON.stringify` of their result is the text `stringify` writes, apart from the escaping described in [Characters escaped for HTML](#characters-escaped-for-html). Everything here applies to all of them.
 
-Every example below was produced by running this repository's `stringify` or `stringifyAsync`, and read back with its `parse`.
+Every example below was produced by running this repository's `stringify`, `stringifyAsync` or `stringifyStream`, and read back with its `parse` or `Reader`.
 
 ## Words used in this document
 
-- **Output**: the whole JSON text that `stringify` returns.
+- **Output**: the whole JSON text that `stringify` or `stringifyAsync` returns, or the value `flatten` or `flattenAsync` returns, before it is turned into text.
+- **Chunk**: one piece of a stream. Each chunk is a JSON array, and a stream is a sequence of them, read in order.
 - **Marker**: a special string or array that starts with `$`, such as `"$u"` for `undefined`.
 - **Tagged array**: a two-element array that stands for a value of type `Name`. Built-in types such as `Map` are written `["$#Name", payload]`, and your own classes are written `["$:Name", payload]`.
 - **Payload**: the second element of a tagged array. It holds what the value is made of. For a custom type, this is what your reducer returned.
-- **Root**: a top-level value being written. Usually there is only one, the value you passed in. With promises, what each promise resolved to is a root of its own.
+- **Root**: a top-level value being written. Usually there is only one, the value you passed in. With promises, what each promise resolved or rejected with is a root of its own, and a stream can send more roots as it goes.
 - **Numbered value**: a value that the reader gives a number to, so that it can be pointed at later. Numbers count from 0, through the whole output.
 - **Reference**: a string like `"$R3"` that means "the same value as numbered value 3". References keep shared and circular values intact.
 
@@ -76,6 +77,8 @@ These markers are single strings. Each one stands for one value.
 | `$P<n>`       | a promise, see [Promises](#promises)       |                                         |                                 |
 
 `$u`, `$N`, `$I`, `$i` and `$z` are exactly two characters. Anything after them, as in `"$uu"`, is rejected.
+
+Three more two-character markers are not values, and are only allowed in one place each. `"$E"` stands for a plain error, and only as the reason a promise in a stream rejected with (see [Rejections in a stream](#rejections-in-a-stream)). `"$."` and `"$!"` end a stream (see [Streaming](#streaming)). Anywhere else in a value they are rejected. A string such as `'$E'` is escaped like any other, as `"$$E"`.
 
 `undefined` is written wherever it appears, including as an object property, so `{ a: undefined }` becomes `{"a":"$u"}`. That is how `devalue` tells a missing property apart from one that is set to `undefined`.
 
@@ -335,7 +338,7 @@ These get a number:
 
 A tagged array takes one number, for the value it stands for. A built-in type's payload is made fresh by the writer, so nothing else can ever point at it, and it doesn't take a number: not the array inside `["$#Map", [...]]` or `["$#Set", [...]]`, not the object inside `["$#null", {...}]`, and not the `[buffer, byteOffset, length]` array of a view of part of a buffer. What is inside that payload is numbered as usual: the objects among a Map's keys and values, the properties of a null-prototype object, a typed array's ArrayBuffer, or a long string in a box.
 
-These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts and promises (`$P`).
+These do not get a number: numbers, booleans, `null`, strings shorter than 32 characters, `$u`, `$N`, `$I`, `$i`, `$z`, BigInts, promises (`$P`) and plain errors (`$E`).
 
 The order follows the JSON text, with one detail for writers in other languages. JavaScript always lists an object's array-index keys (`"0"`, `"1"`, … up to 2³² − 2) first, in ascending order, and then the other keys in the order they were added. `JSON.parse` keeps that order, so the reader meets index keys first. A writer has to put them first too:
 
@@ -528,13 +531,15 @@ A writer keeps one count for the whole output, and a reader keeps one list of nu
 
 ### Rejections and errors
 
-The format has no way to say that a promise rejected. Instead, `stringifyAsync` fails:
+The `$A` layout has no way to say that a promise rejected. Instead, `stringifyAsync` fails as a whole:
 
 - If any promise rejects, `stringifyAsync` rejects with that same reason straight away, without waiting for the other promises.
 - If a promise resolves to something that cannot be written, such as a function, it rejects with a `DevalueError`. The error's `path` runs through the promise, for example `.bad` or `.foo.array[0]`.
 - Only the first failure is reported. `stringifyAsync` attaches to every promise as soon as it finds it, so a promise that rejects later never shows up as an unhandled rejection. This also holds when the first walk throws before every promise has settled.
 
 `stringifyAsync` reads everything that is not behind a promise straight away, and reads what a promise resolved to when it settles. Changing the value afterwards does not change the output.
+
+A stream can say that a promise rejected, with a negative id and an optional `"$E"`. See [Rejections in a stream](#rejections-in-a-stream).
 
 ### Reading promises
 
@@ -549,9 +554,136 @@ The reader can stay synchronous because the whole text is already there. Keeping
 
 ### Streaming
 
-The layout is designed so that it could be streamed. The main root comes first, results follow in the order they settle, and every reference points backwards. A writer could send the root as soon as it has walked it and send each `id, result` pair when its promise settles. A reader could then resolve each promise as its pair arrives.
+A stream sends the same values as a sequence of chunks, written and read in order. Each chunk is a JSON array (one line of JSON when encoded as text, so newline-delimited framing works with no extra escaping).
 
-`devalue` does not do this today. `stringifyAsync` returns one string once every promise has settled, and `parse` needs the whole text.
+#### Chunk layout
+
+Every chunk is an array:
+
+```
+[start, id, value, id, value, ...]
+```
+
+The last element may be a marker that ends the stream, which makes the array's length even:
+
+```
+[start, id, value, ..., "$."]   the stream ended normally
+[start, id, value, ..., "$!"]   the stream was cut short
+[start, "$."]                   ended normally, with nothing else in this chunk
+[start, "$!"]                   cut short, with nothing else in this chunk
+```
+
+`start` is a whole number of at least 0: how many numbered values the reader has read in all previous chunks. On the first chunk it is 0. A reader checks `start` against its own count and rejects the chunk if they differ, so a dropped, duplicated or reordered chunk fails straight away. When references are disabled (`allowReferences: false`), no values are numbered for `$R`, so `start` is always 0.
+
+After `start` come `id, value` pairs, applied one at a time in order:
+
+- `0, root`: a new root value. A stream may send one root in the first chunk or more roots in later chunks.
+- `n, result` (`n >= 1`): resolves promise `n` with `result`. As in `$A`, `result` must not be a thenable.
+- `-n, reason` (`-n <= -1`): rejects promise `n`; see [Rejections in a stream](#rejections-in-a-stream).
+
+Every pair in a chunk is applied in order before any promise continuation runs.
+
+#### Rejections in a stream
+
+Unlike `$A`, a stream can say that a promise rejected, with a negative id (`-1` rejects promise 1, `-2` rejects promise 2, and so on). The reason is read and numbered like a result, and can hold references and promises of its own. Here the second chunk starts at 1, after the root, and the reason takes number 1:
+
+```
+[0,0,{"user":"$P1"}]
+[1,-1,{"message":"Not found"},"$."]
+```
+
+When there is no reason to send, or the reason (or a resolved value) could not be written, the writer sends `"$E"` without advancing the value count, and the reader rejects the promise with a generic error. `"$E"` takes no number and is only allowed as the whole reason of a pair with a negative id; anywhere else it is rejected.
+
+```
+[0,0,{"user":"$P1"}]
+[1,-1,"$E","$."]
+```
+
+A result for a positive id must not be a thenable, but a reason for a negative id is passed straight to `reject`, even if it is a promise (`reject`, unlike `resolve`, never waits for a thenable).
+
+Negative ids are only part of the streaming chunk format; in `$A`, negative ids are rejected (see [What a reader rejects](#checks-that-keep-the-reader-safe)).
+
+#### Ending a stream
+
+A writer ends a stream by making `"$."` or `"$!"` the last element of its final chunk:
+
+- `"$."` ends the stream normally. Every promise in the stream must already be settled; if any remain pending, the reader rejects the chunk. Otherwise the reader discards its reference and promise tables.
+- `"$!"` aborts the stream. The reader rejects every promise that is still pending with a generic stream-aborted error and discards its tables.
+
+Once a stream has ended (via `"$."`, `"$!"`, or a rejected chunk), no further chunks are valid.
+
+#### References and promises across chunks
+
+Values are numbered continuously across every root, result and reason in every chunk, in read order. A value can refer with `$R<n>` to anything numbered before it, whether earlier in the same chunk or in an earlier chunk. `$P<id>` can name any promise the stream has already placed, even one that has settled, and refers to the same promise.
+
+#### Streaming without references
+
+When references are disabled (`allowReferences: false`), values are not numbered for `$R`, so `start` is always 0. The writer writes shared values in full each time and rejects circular values. Promises still have ids, which are separate from value numbers: each occurrence of a promise gets a fresh id (`"$P1"`, `"$P2"`, ...), counting up strictly through the stream.
+
+The reader keeps no value table (only currently pending promises) and rejects:
+
+- a chunk whose `start` is not 0;
+- any `$R`;
+- a `$P<id>` whose id is not strictly greater than every promise id seen before;
+- a settlement for a promise id that is not currently pending.
+
+Because promise ids only increase, a promise cannot be referenced twice, and the reader can discard each promise as soon as it settles, keeping memory proportional only to currently pending promises.
+
+#### Examples
+
+A value with no promises is one chunk (`0` is the root):
+
+```js
+stringifyStream({ a: 1 });
+// [0,0,{"a":1},"$."]
+```
+
+A promise and a cross-chunk reference (`0` is the root, `1` is `author`, so the second chunk starts at `2`):
+
+```js
+const author = { id: 1 };
+stringifyStream({ author, post: Promise.resolve({ author }) });
+// [0,0,{"author":{"id":1},"post":"$P1"}]
+// [2,1,{"author":"$R1"},"$."]
+```
+
+A rejected promise, with a generic error (`"$E"`, no number) and with a serialized reason (takes number `1`):
+
+```
+[0,0,{"user":"$P1"}]
+[1,-1,"$E","$."]
+
+[0,0,{"user":"$P1"}]
+[1,-1,{"message":"Not found"},"$."]
+```
+
+An aborted stream while promise `1` is still pending:
+
+```
+[0,0,{"user":"$P1"}]
+[1,"$!"]
+```
+
+Multiple roots in one stream (`0` is the first root, `1` is `ada`, `2` is the second root referencing `ada`):
+
+```
+[0,0,{"user":{"name":"Ada"},"status":"online"}]
+[2,0,{"event":"rename","user":"$R1"}]
+[3,"$."]
+```
+
+Two roots in the same chunk have the same numbering: `[0,0,{"user":{"name":"Ada"},"status":"online"},0,{"event":"rename","user":"$R1"}]`.
+
+Without references, `start` stays `0` and `shared` is written in full each time:
+
+```js
+const shared = { a: 1 };
+stringifyStream({ one: shared, two: shared, later: Promise.resolve(shared) }, undefined, {
+	allowReferences: false
+});
+// [0,0,{"one":{"a":1},"two":{"a":1},"later":"$P1"}]
+// [0,1,{"a":1},"$."]
+```
 
 ## What a reader rejects
 
@@ -559,7 +691,7 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 ### Text that is not JSON
 
-`parse` uses `JSON.parse`, so an empty string or broken JSON throws a `SyntaxError`.
+`parse` and a stream reader use `JSON.parse` for text input, so an empty string or broken JSON throws a `SyntaxError`.
 
 ### Unknown or badly formed markers
 
@@ -569,7 +701,9 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 ### Markers in the wrong place
 
 - `$A` anywhere except the very top: `[["$A",1]]`.
-- `$P` when there is no `$A`: `"$P1"`, `["$P1"]`.
+- `$P` outside `$A` or a stream: `"$P1"`, `["$P1"]`.
+- `"$E"` anywhere except as the whole reason of a pair with a negative id in a stream: `"$E"`, `["$E"]`, `["$A",{"a":"$E"}]`, and in a stream chunk `[0,0,"$P1",-1,["$E"]]`. A string `'$E'` is written `"$$E"`, so it is never mistaken for one.
+- `"$."` and `"$!"` anywhere except as the last element of a stream chunk: `"$."`, `["$!"]`, `["$A","$P1",1,"$."]`.
 
 ### Bad references
 
@@ -591,9 +725,23 @@ Unless noted, the reader throws `Error('Invalid input')`. The reader checks what
 
 - **Typed arrays only accept a real buffer.** Without this check, `["$#Uint8Array",1000000000]` would make the typed array constructor allocate a gigabyte. The default `fromViewInfo` operation checks that what it is given really is an ArrayBuffer, and throws a `TypeError` for anything else: `["$#Uint8Array",1000000000]`, `["$#Uint8Array",{"length":2}]`, `["$#Uint8Array","AQID"]`, a reference to a non-buffer `[{},["$#Uint8Array","$R1"]]` and a reference to itself `["$#Uint8Array","$R0"]`. The reader rejects bounds after the tag, `["$#Uint8Array","$BAQID",0,1]`, and bounds of the wrong length, `["$#Uint8Array",["$BAQID",0]]`. Offsets or lengths outside the buffer are caught by the typed array constructor, which throws a `RangeError`. A custom `fromViewInfo` is responsible for its own check.
 - **No `__proto__` keys.** Any object with a `__proto__` key, at any depth and inside `$#null` too, throws ``Cannot parse an object with a `__proto__` property``. This prevents prototype pollution. The writer refuses such objects as well (`Cannot stringify objects with __proto__ keys`).
-- **Promise ids are whole numbers of at least 1.** Promises are numbered from 1, so there is no promise 0 for a result to belong to. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
+- **Promise ids in `$A` are whole numbers of at least 1.** Promises are numbered from 1, so there is no promise 0 for a result to belong to, and `$A` has no way to say that a promise rejected. Rejected: `["$A",{"a":1},0,{"b":2}]`, `-1`, `1.5`, `"1"`, `null` as an id, and `"$P0"`, `"$P"`, `"$P01"`, `"$P-1"` as placeholders.
 - **Every promise gets a result, and never another promise.** A `$P` with no result would leave whoever awaits it waiting forever: `["$A","$P1"]`, `["$A",["$P1","$P2"],1,5]`. A result that reads as a promise, or as anything else with a `then` method, is rejected, however it was written: bare, through a box (`Object()` of a promise is the promise itself), or through a reviver. A promise resolved with itself would reject with nobody watching, and two resolved with each other would never settle: `["$A","$P1",1,"$P1"]`, `["$A","$P1",1,"$P2",2,"$P1"]`, `["$A","$P1",1,["$#Object","$P2"],2,["$#Object","$P1"]]`.
 - **`$A` has the right shape.** It needs a root plus whole `id, result` pairs: `["$A"]`, `["$A","$P1",1]` and `["$A","$P1",1,5,2]` are rejected.
+
+### Streaming chunks
+
+A stream reader accepts negative ids to reject a promise (see [Rejections in a stream](#rejections-in-a-stream)), and otherwise reads values the same way as `$A`. It also rejects:
+
+- A chunk that is not an array: `{"a":1}`, `5`.
+- A `start` that is missing or wrong: missing (`[]`), not a whole number (`["0"]`, `[1.5]`), less than 0 (`[-1,"$."]`), not the number of values read so far (`[3,0,{}]` as the first chunk), or not 0 with `{ allowReferences: false }`.
+- An id in a pair that is not a whole number: `[0,"0",{}]`, `[0,1.5,{}]`.
+- A result or reason for a promise that the stream never placed, or that has already settled: `[0,1,"x"]` as the first chunk, or a second settlement for the same promise, as in `[0,0,"$P1",1,"x",1,"y"]`.
+- `"$E"` inside a reason instead of as the whole reason: `[0,0,"$P1",-1,["$E"]]`.
+- An even-length chunk whose last element is not `"$."` or `"$!"`: `[0,0,{},5]`.
+- `"$."` while a promise is still pending: `[0,0,"$P1","$."]`.
+- Any chunk after the stream has ended.
+- With `{ allowReferences: false }`, a `$P<id>` whose id is not strictly greater than every promise id seen before: `[0,0,["$P2","$P1"]]` and `[0,0,["$P1","$P1"]]`.
 
 ### Markers that are read loosely
 

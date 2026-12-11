@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import {
+	Reader,
 	flatten,
 	flattenAsync,
+	flattenStream,
 	parse,
 	stringify,
 	stringifyAsync,
+	stringifyStream,
 	unflatten,
 	regexpReducer,
 	regexpReviver
@@ -532,6 +535,39 @@ describe('randomised round trips', () => {
 
 				same(expected, await settle(parse(json, revivers, through_operations)));
 
+				const stream = stringifyStream(make(), reducers);
+				const chunks = [stream.head];
+				for await (const chunk of stream.tail) chunks.push(chunk);
+
+				const flat_stream = flattenStream(make(), reducers);
+				const flat_chunks = [flat_stream.head];
+				for await (const chunk of flat_stream.tail) flat_chunks.push(chunk);
+				expect(flat_chunks.map((c) => escape_json(JSON.stringify(c)))).toEqual(chunks);
+
+				const reader = new Reader(revivers);
+				const streamed = reader.read(chunks[0]);
+				for (let i = 1; i < chunks.length; i += 1) reader.read(chunks[i]);
+				expect(reader.done).toBe(true);
+				same(expected, await settle(streamed));
+
+				const flat_reader = new Reader(revivers);
+				const flat_streamed = flat_reader.read(flat_chunks[0]);
+				for (let i = 1; i < flat_chunks.length; i += 1) flat_reader.read(flat_chunks[i]);
+				expect(flat_reader.done).toBe(true);
+				same(expected, await settle(flat_streamed));
+
+				/** @type {any[]} */
+				const pairs = [];
+				for (const text of chunks) {
+					const arr = JSON.parse(text);
+					const end = arr.length % 2 === 0 ? arr.length - 1 : arr.length;
+					for (let i = 1; i < end; i += 2) pairs.push(arr[i], arr[i + 1]);
+				}
+				if (pairs.length > 2) {
+					const assembled = escape_json(JSON.stringify(['$A', pairs[1], ...pairs.slice(2)]));
+					expect(assembled).toBe(json);
+				}
+
 				if (mode.cycles) continue;
 
 				// a strict writer copies what is shared, a promise's result included
@@ -546,6 +582,20 @@ describe('randomised round trips', () => {
 				if (!mode.share) same(expected, result);
 				else
 					expect(stringify(result, reducers, strict)).toBe(stringify(expected, reducers, strict));
+
+				const strict_stream = stringifyStream(make(), reducers, strict);
+				const strict_chunks = [strict_stream.head];
+				for await (const chunk of strict_stream.tail) strict_chunks.push(chunk);
+				const strict_reader = new Reader(revivers, strict);
+				const strict_out = strict_reader.read(strict_chunks[0]);
+				for (let i = 1; i < strict_chunks.length; i += 1) strict_reader.read(strict_chunks[i]);
+				expect(strict_reader.done).toBe(true);
+				const strict_settled = await settle(strict_out);
+				if (!mode.share) same(expected, strict_settled);
+				else
+					expect(stringify(strict_settled, reducers, strict)).toBe(
+						stringify(expected, reducers, strict)
+					);
 			}
 		});
 	});

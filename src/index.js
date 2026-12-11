@@ -1,6 +1,14 @@
 export { uneval } from './uneval.js';
-export { parse, unflatten } from './parse.js';
-export { flatten, flattenAsync, stringify, stringifyAsync } from './stringify.js';
+export { Reader, parse, unflatten } from './parse.js';
+export {
+	Writer,
+	flatten,
+	flattenAsync,
+	flattenStream,
+	stringify,
+	stringifyAsync,
+	stringifyStream
+} from './stringify.js';
 export {
 	default_stringify_operations as defaultStringifyOperations,
 	default_parse_operations as defaultParseOperations

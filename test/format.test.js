@@ -581,6 +581,12 @@ describe('stringifyAsync', () => {
 			'["$A",{"a":1},1.5,{"b":2}]',
 			'["$A",{"a":"$P1"},"1",5]',
 			'["$A",{"a":1},null,{"b":2}]',
+			'"$E"',
+			'["$E"]',
+			'["$A",{"a":"$E"}]',
+			'"$."',
+			'["$!"]',
+			'["$A","$P1",1,"$."]',
 			// a reference to a value in a result that comes later, or that is not there
 			'["$A",{"a":"$R3","p":"$P1"},1,[{}]]',
 			'["$A",{"a":{},"p":"$P1"},1,["$R9"]]',
