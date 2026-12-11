@@ -457,6 +457,46 @@ describe('Writer and Reader', () => {
 		expect(await roots[1].next).toBe('ok');
 	});
 
+	test('rollback observes rejecting promises so neither write nor settled failures leave unhandled rejections', async () => {
+		/** @type {unknown[]} */
+		const unhandled = [];
+		/** @param {unknown} reason */
+		const on_unhandled = (reason) => unhandled.push(reason);
+		process.on('unhandledRejection', on_unhandled);
+
+		try {
+			const writer = new Writer();
+			const bad_json = JSON.parse('{"__proto__":1}');
+
+			expect(() =>
+				writer.write({ rejected: Promise.reject(new Error('direct-rollback')), bad: bad_json })
+			).toThrow(DevalueError);
+
+			const outer = Promise.resolve({
+				rejected: Promise.reject(new Error('settled-rollback')),
+				bad: bad_json
+			});
+			writer.write({ outer });
+			const c1 = writer.flush().chunk;
+			await writer.settled();
+			const { chunk: c2, errors } = writer.end();
+
+			expect(errors).toHaveLength(1);
+			expect(errors[0].promise).toBe(outer);
+			expect(errors[0].error).toBeInstanceOf(DevalueError);
+
+			const reader = new Reader();
+			const out = /** @type {any} */ (reader.read(c1));
+			reader.read(c2);
+			await expect(out.outer).rejects.toThrow('Promise rejected');
+
+			await new Promise((r) => setTimeout(r, 20));
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off('unhandledRejection', on_unhandled);
+		}
+	});
+
 	test('serialization failure in resolved value skips transformError, rolls back, reports in errors, sends "$E"', async () => {
 		let transform_calls = 0;
 		const writer = new Writer(undefined, {

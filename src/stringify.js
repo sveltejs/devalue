@@ -342,12 +342,11 @@ function create_stream(value, reducers, options, flat) {
  *   added_seen: any[];
  *   added_strings: string[];
  *   added_promise_ids: any[];
- *   staged_promises: Array<{ number: number, thing: any, ancestors: any[] | null }>;
+ *   staged_promises: Array<{ number: number, thing: any, promise: Promise<any>, ancestors: any[] | null }>;
  *   run?: (thing: any, ancestors: any[] | null) => any;
  *   get_count?: () => number;
  *   get_promises?: () => number;
  *   restore?: (c: number, p: number) => void;
- *   to_promise?: (thing: any) => Promise<any>;
  * }} StreamStage
  */
 
@@ -378,7 +377,6 @@ function create_stream_writer(reducers, options, flat) {
 	const get_count = /** @type {() => number} */ (stage.get_count);
 	const get_promises = /** @type {() => number} */ (stage.get_promises);
 	const restore = /** @type {(c: number, p: number) => void} */ (stage.restore);
-	const to_promise = /** @type {(thing: any) => Promise<any>} */ (stage.to_promise);
 
 	/** @type {any[]} */
 	const buffer = [];
@@ -468,7 +466,7 @@ function create_stream_writer(reducers, options, flat) {
 			for (let i = 0; i < to_subscribe.length; i += 1) {
 				const entry = to_subscribe[i];
 				outstanding += 1;
-				subscribe(delivery, to_promise(entry.thing), entry.number, entry.thing, entry.ancestors);
+				subscribe(delivery, entry.promise, entry.number, entry.thing, entry.ancestors);
 			}
 		}
 	}
@@ -889,7 +887,10 @@ function writer(value, reducers, options, async, flat = false, stage = null) {
 		const ancestors = references ? null : stack.slice();
 
 		if (stage !== null) {
-			stage.staged_promises.push({ number, thing, ancestors });
+			const p = ops.toPromise(thing);
+			// observe rejections immediately so a later rollback cannot leave p unhandled
+			p.then(noop, noop);
+			stage.staged_promises.push({ number, thing, promise: p, ancestors });
 			return '$P' + number;
 		}
 
@@ -1361,7 +1362,6 @@ function writer(value, reducers, options, async, flat = false, stage = null) {
 			count = c;
 			promises = p;
 		};
-		stage.to_promise = (thing) => ops.toPromise(thing);
 		return;
 	}
 
