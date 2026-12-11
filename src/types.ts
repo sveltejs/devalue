@@ -434,7 +434,9 @@ export interface ParseOperations {
 	 * Creates a pending promise, and the functions that settle it. A value
 	 * serialized with `stringifyAsync` or a streaming writer is given one
 	 * wherever it had a promise, and `resolve` or `reject` is called once it
-	 * settles.
+	 * settles. The promise is never touched otherwise, so an implementation is
+	 * responsible for keeping a rejection nobody awaits from becoming an
+	 * unhandled rejection, as the default does.
 	 */
 	createPromise(): { promise: any; resolve: (value: any) => void; reject: (reason: any) => void };
 

@@ -28,8 +28,6 @@ function invalid() {
 	throw new Error('Invalid input');
 }
 
-function noop() {}
-
 /**
  * Revive a value serialized with `devalue.stringify`
  * @param {string} serialized
@@ -70,16 +68,6 @@ export function unflatten(parsed, revivers, options) {
  *   settled: boolean;
  * }} PromiseEntry
  */
-
-/**
- * @param {PromiseEntry} entry
- * @param {any} reason
- */
-function reject_entry(entry, reason) {
-	// prevent unhandled rejections before user code attaches a handler
-	if (typeof entry.promise?.catch === 'function') entry.promise.catch(noop);
-	entry.reject(reason);
-}
 
 /**
  * Reads a devalue stream chunk by chunk, keeping the reference table and
@@ -209,7 +197,7 @@ export class Reader {
 					entry.settled = true;
 					this.#pending -= 1;
 					if (this.#strict) this.#promises.delete(pid);
-					reject_entry(entry, reason);
+					entry.reject(reason);
 				} else {
 					const entry = this.#promises.get(id);
 					if (entry === undefined || entry.settled) invalid();
@@ -269,7 +257,7 @@ export class Reader {
 			for (const entry of this.#promises.values()) {
 				if (!entry.settled) {
 					entry.settled = true;
-					reject_entry(entry, err);
+					entry.reject(err);
 				}
 			}
 		}

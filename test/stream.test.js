@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import {
 	DevalueError,
@@ -729,6 +730,55 @@ describe('Writer and Reader', () => {
 		const v = /** @type {any} */ (r.read('[0,0,{"p":"$P1"}]'));
 		expect(() => r.read('[99,1,5]')).toThrow('Invalid input');
 		await expect(v.p).rejects.toThrow('Stream aborted');
+	});
+
+	test('Reader never touches promises made by a custom createPromise', async () => {
+		const ctx = vm.createContext({});
+		vm.runInContext(
+			`
+			globalThis.touched = [];
+			const then = Promise.prototype.then;
+			Promise.prototype.catch = function () { touched.push('catch'); };
+			Promise.prototype.then = function () { touched.push('then'); };
+			globalThis.createPromise = () => {
+				let resolve, reject;
+				const promise = new Promise((f, r) => { resolve = f; reject = r; });
+				then.call(promise, undefined, () => {});
+				promise.constructor = { get [Symbol.species]() { touched.push('species'); } };
+				return { promise, resolve, reject };
+			};
+			`,
+			ctx
+		);
+
+		const reader = new Reader(undefined, {
+			operations: { createPromise: ctx.createPromise }
+		});
+		reader.read('[0,0,{"a":"$P1","b":"$P2","c":"$P3"}]');
+		reader.read('[1,1,"ok",-2,"$E"]');
+		reader.end();
+
+		expect(ctx.touched).toEqual([]);
+	});
+
+	test('rejected promises nobody awaits do not cause unhandled rejections', async () => {
+		/** @type {unknown[]} */
+		const unhandled = [];
+		/** @param {unknown} reason */
+		const on_unhandled = (reason) => unhandled.push(reason);
+		process.on('unhandledRejection', on_unhandled);
+
+		try {
+			const reader = new Reader(undefined, { allowReferences: false });
+			reader.read('[0,0,{"a":"$P1","b":"$P2","c":"$P3"}]');
+			reader.read('[0,-1,"$E",-2,{"x":1}]');
+			reader.end();
+
+			await new Promise((r) => setTimeout(r, 20));
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off('unhandledRejection', on_unhandled);
+		}
 	});
 
 	test('two-stage revivers work across chunks', async () => {
