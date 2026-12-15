@@ -1,22 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync, fork } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
 
-/** @type {(command: string) => string} */
-const exec = (command) => execSync(command).toString().trim();
+/** @type {(command: string, args: string[]) => string} */
+const exec = (command, args) => execFileSync(command, args).toString().trim();
 
-const is_jj = execSync('git for-each-ref --count=1 refs/jj/').length > 0;
+const is_jj = exec('git', ['for-each-ref', '--count=1', 'refs/jj/']).length > 0;
 
-const current_ref = exec(
-	is_jj
-		? 'jj show --no-patch --template change_id'
-		: 'git symbolic-ref --short -q HEAD || git rev-parse --short HEAD'
-);
+let current_ref;
+
+if (is_jj) {
+	current_ref = exec('jj', ['show', '--no-patch', '--template', 'change_id']);
+} else {
+	try {
+		current_ref = exec('git', ['symbolic-ref', '--short', '-q', 'HEAD']);
+	} catch {
+		current_ref = exec('git', ['rev-parse', '--short', 'HEAD']);
+	}
+}
 
 /** @type {(branch: string) => void} */
-const checkout = is_jj
-	? (branch) => exec(`jj edit ${branch}`)
-	: (branch) => exec(`git checkout ${branch}`);
+const checkout = (branch) => {
+	if (branch.startsWith('-')) {
+		throw new Error(`Invalid revision: ${branch}`);
+	}
+
+	if (is_jj) {
+		exec('jj', ['edit', '--', branch]);
+	} else {
+		exec('git', ['checkout', branch, '--']);
+	}
+};
 
 const runner = path.resolve(import.meta.filename, '../runner.js');
 const outdir = path.resolve(import.meta.filename, '../.results');
