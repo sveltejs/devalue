@@ -1,8 +1,19 @@
 import { ZERO } from './constants.js';
 
 const name_chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
-const reserved_names =
-	/^(?:do|if|in|for|int|let|new|try|var|byte|case|char|else|enum|goto|long|this|void|with|await|break|catch|class|const|final|float|short|super|throw|while|yield|delete|double|export|import|native|return|switch|throws|typeof|boolean|default|extends|finally|package|private|abstract|continue|debugger|function|volatile|interface|protected|transient|implements|instanceof|synchronized)$/;
+// `uneval` declares generated names with `let`, so they must not be words that
+// strict mode code (such as an ES module) cannot declare, or globals that the
+// generated code refers to. `get_name` looks up the index that generates each
+// word instead of testing every name it builds
+const reserved_indices = new Set(
+	'do if in for int let Map NaN new Set try URL var byte case char Date else enum eval goto long null this true void with Array await break catch class const false final float short super throw while yield delete double export import native Object public RegExp return static switch throws typeof boolean default extends finally package private abstract continue DataView debugger function Infinity Temporal volatile arguments interface protected transient implements instanceof synchronized URLSearchParams'
+		.split(' ')
+		.map((word) => {
+			let index = -1;
+			for (const char of word) index = (index + 1) * name_chars.length + name_chars.indexOf(char);
+			return index;
+		})
+);
 
 /** @type {Record<string, string>} */
 export const escaped = {
@@ -99,6 +110,7 @@ export function is_buffer(thing) {
 
 /** Returns the compact JavaScript identifier at `index`. @param {number} index */
 export function get_name(index) {
+	const reserved = reserved_indices.has(index);
 	let name = '';
 
 	do {
@@ -106,7 +118,7 @@ export function get_name(index) {
 		index = ~~(index / name_chars.length) - 1;
 	} while (index >= 0);
 
-	return reserved_names.test(name) ? `${name}0` : name;
+	return reserved ? `${name}0` : name;
 }
 
 // characters `stringify_string` always escapes: quote, backslash, `<`, control

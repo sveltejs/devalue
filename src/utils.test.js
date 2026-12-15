@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from 'vitest';
-import { stringify_string } from './utils.js';
+import { get_name, stringify_string } from './utils.js';
 
 describe('stringify_string', () => {
 	test.each(['\ud800', 'a\ud800b', '\udfff', 'x\udbff', '\udc00y', '\ud800\ud800\udc00'])(
@@ -59,5 +59,37 @@ describe('stringify_string without String.prototype.isWellFormed', () => {
 			if (descriptor) Object.defineProperty(String.prototype, 'isWellFormed', descriptor);
 			vi.resetModules();
 		}
+	});
+});
+
+describe('get_name', () => {
+	/**
+	 * Returns the index that `get_name` turns into `name`, unless `name` is reserved
+	 * @param {string} name
+	 */
+	function index_of(name) {
+		const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$';
+		let index = 0;
+		for (const char of name) index = index * chars.length + chars.indexOf(char) + 1;
+		return index - 1;
+	}
+
+	test.each([
+		'NaN',
+		'Map',
+		'Set',
+		'URL',
+		'Date',
+		'eval',
+		'null',
+		'true',
+		'Array',
+		'false',
+		'Object',
+		'RegExp',
+		'public',
+		'static'
+	])('does not generate `%s`', (name) => {
+		expect(get_name(index_of(name))).toBe(`${name}0`);
 	});
 });
