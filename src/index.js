@@ -1,4 +1,5 @@
 export { uneval } from './uneval.js';
+export { Session, unevalStream } from './uneval-stream/index.js';
 export { parse, unflatten } from './parse.js';
 export { flatten, flattenAsync, stringify, stringifyAsync } from './stringify.js';
 export {
