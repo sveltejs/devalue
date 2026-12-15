@@ -8,12 +8,20 @@
 		"CHANGELOG.md",
 		"pnpm-lock.yaml",
 		"**/node_modules",
+		"**/.svelte-kit",
+		"**/.vercel",
 		"**/dist",
 		"**/build",
 		"**/test-results",
 		"**/vite.config.js.timestamp-*"
 	],
 	"overrides": [
+		{
+			"files": ["*.svelte"],
+			"options": {
+				"bracketSameLine": false
+			}
+		},
 		{
 			"files": ["README.md", "**/README.md", "**/package.json"],
 			"options": {
