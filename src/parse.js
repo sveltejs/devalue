@@ -1,4 +1,4 @@
-/** @import { ParseOperations, ParseOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
+/** @import { ParseOperations, ParseOptions, ReaderOptions, Reviver, StringValueTag, ViewTag } from './types.js' */
 import { decode64 } from './base64.js';
 import {
 	COLON,
@@ -50,21 +50,267 @@ export function unflatten(parsed, revivers, options) {
 }
 
 /**
+ * @typedef {{
+ *   values: any[] | null;
+ *   ops: ParseOperations;
+ *   on_promise: (id: number) => PromiseEntry;
+ *   build?: (v: any) => any;
+ *   set_copy?: (next: boolean) => void;
+ * }} StreamHooks
+ */
+
+/**
+ * @typedef {{
+ *   promise: any;
+ *   resolve: (value: any) => void;
+ *   reject: (reason: any) => void;
+ *   placed: boolean;
+ *   settled: boolean;
+ * }} PromiseEntry
+ */
+
+/**
+ * Reads a devalue stream chunk by chunk, keeping the reference table and
+ * pending promises across chunks until the stream ends.
+ */
+export class Reader {
+	/** @type {StreamHooks} */
+	#stream;
+
+	/** @type {Map<number, PromiseEntry>} */
+	#promises;
+
+	/** @type {((value: any) => void) | undefined} */
+	#receive;
+
+	/** @type {(() => void) | undefined} */
+	#done;
+
+	#strict;
+	#pending = 0;
+	#max_promise = 0;
+	#ended = false;
+
+	/**
+	 * @param {Record<string, Reviver>} [revivers]
+	 * @param {ReaderOptions} [options]
+	 */
+	constructor(revivers, options) {
+		const strict = (options?.allowReferences ?? true) === false;
+		const ops = merge_operations(defaults, options?.operations);
+		/** @type {any[] | null} */
+		const values = strict ? null : [];
+		/** @type {Map<number, PromiseEntry>} */
+		const promises = new Map();
+
+		this.#strict = strict;
+		this.#promises = promises;
+		this.#receive = options?.receive;
+		this.#done = options?.done;
+
+		/** @type {StreamHooks} */
+		const stream = {
+			values,
+			ops,
+			on_promise: (id) => {
+				if (strict) {
+					if (promises.has(id)) throw new Error(REPEATED);
+					if (id <= this.#max_promise) invalid();
+					this.#max_promise = id;
+				}
+
+				let entry = promises.get(id);
+				if (entry === undefined) {
+					entry = { ...ops.createPromise(), placed: false, settled: false };
+					promises.set(id, entry);
+					this.#pending += 1;
+				}
+				return entry;
+			}
+		};
+
+		this.#stream = stream;
+		create_decoder(revivers, options, false, true, stream);
+	}
+
+	/** Whether the stream has ended. */
+	get done() {
+		return this.#ended;
+	}
+
+	/** Number of promises in the stream that have not yet settled. */
+	get pending() {
+		return this.#pending;
+	}
+
+	/**
+	 * Read one chunk of the stream, either as JSON text or as an already-parsed
+	 * array. Applies every root and settlement in order synchronously, calling
+	 * `receive` for each root, and returns the last root read (or `undefined`
+	 * if the chunk had only settlements).
+	 * @param {string | unknown[]} chunk
+	 * @returns {unknown}
+	 */
+	read(chunk) {
+		if (this.#ended) throw new Error('Stream has ended');
+
+		const from_text = typeof chunk === 'string';
+		/** @type {any} */
+		let root;
+
+		try {
+			const data = from_text ? JSON.parse(chunk) : chunk;
+			if (!Array.isArray(data) || data.length === 0) invalid();
+
+			const start = data[0];
+			if (!Number.isInteger(start) || start < 0) invalid();
+			const expected = this.#stream.values === null ? 0 : this.#stream.values.length;
+			if (start !== expected) invalid();
+
+			const has_end = data.length % 2 === 0;
+			const end_marker = has_end ? data[data.length - 1] : null;
+			if (has_end && end_marker !== '$.' && end_marker !== '$!') invalid();
+
+			const limit = has_end ? data.length - 1 : data.length;
+			const set_copy = /** @type {(next: boolean) => void} */ (this.#stream.set_copy);
+			const build = /** @type {(v: any) => any} */ (this.#stream.build);
+			const ops = this.#stream.ops;
+			set_copy(!from_text);
+
+			for (let i = 1; i < limit; i += 2) {
+				if (this.#ended) break;
+
+				const id = data[i];
+				if (!Number.isInteger(id)) invalid();
+
+				if (id === 0) {
+					root = build(data[i + 1]);
+					this.#receive?.(root);
+				} else if (id < 0) {
+					const pid = -id;
+					const entry = this.#promises.get(pid);
+					if (entry === undefined || entry.settled) invalid();
+
+					const raw = data[i + 1];
+					const reason = raw === '$E' ? ops.createError('Promise rejected') : build(raw);
+
+					entry.settled = true;
+					this.#pending -= 1;
+					if (this.#strict) this.#promises.delete(pid);
+					entry.reject(reason);
+				} else {
+					const entry = this.#promises.get(id);
+					if (entry === undefined || entry.settled) invalid();
+
+					const value = build(data[i + 1]);
+					if (
+						((typeof value === 'object' && value !== null) || typeof value === 'function') &&
+						ops.isThenable(value)
+					) {
+						invalid();
+					}
+
+					entry.settled = true;
+					this.#pending -= 1;
+					if (this.#strict) this.#promises.delete(id);
+					entry.resolve(value);
+				}
+			}
+
+			if (!this.#ended && has_end) {
+				if (end_marker === '$.') {
+					if (this.#pending > 0) invalid();
+					this.#finish(false, undefined, true);
+				} else {
+					this.#finish(true, undefined, true);
+				}
+			}
+		} catch (error) {
+			this.#finish(true, undefined, false);
+			throw error;
+		}
+
+		return root;
+	}
+
+	/**
+	 * End the stream locally, rejecting any promises still pending and freeing
+	 * internal tables. Safe to call more than once.
+	 * @param {unknown} [reason]
+	 */
+	end(reason) {
+		if (this.#ended) return;
+		this.#finish(true, reason, true);
+	}
+
+	/**
+	 * @param {boolean} abort
+	 * @param {unknown} reason
+	 * @param {boolean} notify
+	 */
+	#finish(abort, reason, notify) {
+		if (this.#ended) return;
+		this.#ended = true;
+
+		if (abort) {
+			const err = reason !== undefined ? reason : this.#stream.ops.createError('Stream aborted');
+			for (const entry of this.#promises.values()) {
+				if (!entry.settled) {
+					entry.settled = true;
+					entry.reject(err);
+				}
+			}
+		}
+
+		this.#pending = 0;
+		if (this.#stream.values !== null) this.#stream.values.length = 0;
+		this.#promises.clear();
+
+		const done = this.#done;
+		this.#receive = undefined;
+		this.#done = undefined;
+		if (notify) done?.();
+	}
+}
+
+/**
  * @param {any} payload
  * @param {Record<string, Reviver> | undefined} revivers
  * @param {ParseOptions | undefined} options
  * @param {boolean} copy whether to copy containers. If `false`, `revive` may modify `payload` or any of its children
  */
 function revive(payload, revivers, options, copy) {
-	const strict = (options?.allowReferences ?? true) === false;
-
 	// a value with promises in it is ["$A", root, 2, result, 1, result, ...],
 	// where each result follows the number of the promise it belongs to
 	const sections = Array.isArray(payload) && payload[0] === '$A' ? payload : null;
 	if (sections !== null && sections.length % 2 !== 0) invalid();
 
+	return create_decoder(revivers, options, copy, sections !== null, null, payload, sections);
+}
+
+/**
+ * @param {Record<string, Reviver> | undefined} revivers
+ * @param {ParseOptions | undefined} options
+ * @param {boolean} initial_copy
+ * @param {boolean} allow_promises
+ * @param {StreamHooks | null} stream
+ * @param {any} [payload]
+ * @param {any[] | null} [sections]
+ */
+function create_decoder(
+	revivers,
+	options,
+	initial_copy,
+	allow_promises,
+	stream,
+	payload,
+	sections = null
+) {
+	const strict = (options?.allowReferences ?? true) === false;
+	let copy = initial_copy;
+
 	/** @type {ParseOperations} */
-	const ops = merge_operations(defaults, options?.operations);
+	const ops = stream !== null ? stream.ops : merge_operations(defaults, options?.operations);
 
 	/*
 	 * if the operations for plain arrays and objects are the defaults, revive
@@ -83,14 +329,12 @@ function revive(payload, revivers, options, copy) {
 	// root, or in a result that comes before it. null when `allowReferences` is
 	// `false`, since nothing can then be referred to
 	/** @type {any[] | null} */
-	const values = strict ? null : [];
+	const values = stream !== null ? stream.values : strict ? null : [];
 
 	// one entry for each promise, by its number in "$P3". `placed` is whether
 	// the promise has been put into the value, and `settled` whether it has
 	// been resolved with its result. one that never settles is an error, since
 	// whoever awaits it would wait forever. created when the first one is met
-	/** @typedef {{ promise: any, resolve: (value: any) => void, placed: boolean, settled: boolean }} PromiseEntry */
-	// typed in full, so that the check at the end isn't narrowed to `null`
 	let promises = /** @type {Map<number, PromiseEntry> | null} */ (null);
 
 	// `for in` is faster than `Object.keys`, but it also visits enumerable keys
@@ -157,9 +401,9 @@ function revive(payload, revivers, options, copy) {
 	 */
 	function promise(s) {
 		const id = digits(s, 2, s.length);
-		if (sections === null || id < 1) invalid();
+		if (!allow_promises || id < 1) invalid();
 
-		const entry = promise_entry(id);
+		const entry = stream !== null ? stream.on_promise(id) : promise_entry(id);
 
 		// the same promise in two places is the same value in two places
 		if (entry.placed && strict) throw new Error(REPEATED);
@@ -469,6 +713,14 @@ function revive(payload, revivers, options, copy) {
 		}
 
 		throw new Error(`Unknown type ${name}`);
+	}
+
+	if (stream !== null) {
+		stream.build = build;
+		stream.set_copy = (next) => {
+			copy = next;
+		};
+		return;
 	}
 
 	if (sections === null) return build(payload);

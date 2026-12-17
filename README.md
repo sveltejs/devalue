@@ -107,6 +107,51 @@ A promise goes in and a promise comes out: wherever the value held a promise, th
 
 `stringifyAsync` attaches to each promise as soon as it finds it, so one that rejects while another is still pending is not left unhandled. Promises inside what another promise resolved to are found when that promise settles. It rejects with the first failure it sees, whether that is a promise that rejects or a value that cannot be serialized. Everything that is not behind a promise is read straight away, and what a promise resolved to is read when it settles, so changing the value afterwards has no effect on the output.
 
+### Streaming
+
+`stringifyStream` is a streaming version of `stringifyAsync`. Instead of waiting for every promise to settle, it returns a `head` chunk synchronously and an async iterable `tail` of chunks as promises settle. On the receiving side, `Reader` reconstructs the value and settles its promises as chunks arrive:
+
+```js
+import * as devalue from 'devalue';
+
+const { head, tail } = devalue.stringifyStream({
+  quick: 'data',
+  slow: fetch('/api/slow').then((r) => r.json())
+});
+
+const reader = new devalue.Reader();
+const data = reader.read(head); // { quick: 'data', slow: Promise }
+
+for await (const chunk of tail) {
+  reader.read(chunk);
+}
+await data.slow; // { ... }
+```
+
+Each chunk is a single line of JSON, so sending each chunk followed by a newline gives NDJSON framing directly. `flattenStream` does the same thing with JSON-ready arrays instead of strings, and `reader.read(chunk)` accepts either a JSON string or an already-parsed array.
+
+Options for `stringifyStream` and `flattenStream`:
+
+- `transformError`: turns a rejected promise's reason into the value to send (may return a promise). Without it, or if it throws, returns `undefined`, or returns something unserializable, the promise rejects on the reader with a generic `Error`.
+- `signal`: an `AbortSignal` that stops the stream. If already aborted (or aborted while walking the head), the call throws `signal.reason`; otherwise `tail` yields a final abort chunk that rejects any remaining promises on the reader.
+- `allowReferences`: set to `false` for untrusted streams (for example, client to server). The reader keeps no reference table and drops each promise as soon as it settles.
+
+For multiple roots in one stream or caller-controlled chunk boundaries, use `Writer` directly alongside `Reader`:
+
+```js
+const writer = new devalue.Writer(reducers, { transformError });
+writer.write(firstRoot);
+await writer.settled(); // optional: wait for all promises in the root to settle
+const { chunk, errors } = writer.flush(); // one chunk containing everything since the last flush
+
+writer.write(secondRoot); // can reference objects from earlier roots
+const final = writer.end(); // final chunk with any remaining entries and end marker
+```
+
+`writer.write(value)` serializes synchronously and rolls back cleanly if `value` throws a `DevalueError`, so the stream can keep going. Serialization failures in settled promises or transformed errors are reported in `flush().errors` / `end().errors` and reject that promise on the reader with a generic `Error` (without calling `transformError`).
+
+On the reading side, `new devalue.Reader(revivers, { allowReferences, operations, receive, done })` calls `receive(root)` synchronously for each root in a chunk before any promise continuation runs, and calls `done()` when the stream ends. Calling `reader.end(reason?)` ends the stream locally, rejecting any pending promises and freeing internal tables.
+
 ### `flatten` and `unflatten`
 
 When devalued data is one part of a larger JSON document, use `flatten`. It turns your value into plain JSON-compatible data, with dates, Maps, repeated references and so on encoded the same way `stringify` encodes them. You can then put it inside a larger object and serialize the whole thing with `JSON.stringify`, or pass it to something like `Response.json`. On the other side, `unflatten` turns it back into the original value:
