@@ -158,6 +158,23 @@ export function uneval(value, replacer) {
 	 */
 	function walk_children(thing, type) {
 		switch (type) {
+			case 'Object':
+			default:
+				if (!is_plain_object(thing)) {
+					error(`Cannot stringify arbitrary non-POJOs`, thing);
+				}
+
+				for (const key of Object.keys(thing)) {
+					if (key === '__proto__') {
+						error(`Cannot stringify objects with __proto__ keys`, thing);
+					}
+
+					keys.push(key);
+					walk(thing[key]);
+					keys.pop();
+				}
+				break;
+
 			case 'BigInt':
 			case 'String':
 				walk(thing.valueOf());
@@ -225,21 +242,6 @@ export function uneval(value, replacer) {
 			case 'Temporal.PlainYearMonth':
 			case 'Temporal.ZonedDateTime':
 				return;
-
-			default:
-				if (!is_plain_object(thing)) {
-					error(`Cannot stringify arbitrary non-POJOs`, thing);
-				}
-
-				for (const key of Object.keys(thing)) {
-					if (key === '__proto__') {
-						error(`Cannot stringify objects with __proto__ keys`, thing);
-					}
-
-					keys.push(key);
-					walk(thing[key]);
-					keys.pop();
-				}
 		}
 	}
 
@@ -279,11 +281,16 @@ export function uneval(value, replacer) {
 	/** @type {string[]} */
 	const statements = [];
 
+	/** @type {Map<string, string>} */
+	const key_prefixes = new Map();
+
 	/**
 	 * @param {any} thing
 	 * @returns {string}
 	 */
 	function stringify(thing) {
+		if (is_simple(thing)) return stringify_primitive(thing);
+
 		const name = names.get(thing);
 
 		if (name) {
@@ -416,6 +423,23 @@ export function uneval(value, replacer) {
 		const type = get_type(thing);
 
 		switch (type) {
+			case 'Object':
+			default: {
+				const keys = Object.keys(thing);
+				let obj = '';
+				for (let i = 0; i < keys.length; i += 1) {
+					let prefix = key_prefixes.get(keys[i]);
+					if (prefix === undefined) key_prefixes.set(keys[i], (prefix = `${safe_key(keys[i])}:`));
+					obj += (i > 0 ? ',' : '') + prefix + stringify(thing[keys[i]]);
+				}
+				const proto = Object.getPrototypeOf(thing);
+				if (proto === null) {
+					return keys.length > 0 ? `{${obj},__proto__:null}` : `{__proto__:null}`;
+				}
+
+				return `{${obj}}`;
+			}
+
 			case 'Number':
 			case 'String':
 			case 'Boolean':
@@ -431,8 +455,11 @@ export function uneval(value, replacer) {
 			case 'URLSearchParams':
 				return `new URLSearchParams(${stringify_string(thing.toString())})`;
 
-			case 'Array':
-				return `[${Array.from(thing, stringify).join(',')}]`;
+			case 'Array': {
+				let str = '';
+				for (let i = 0; i < thing.length; i += 1) str += (i > 0 ? ',' : '') + stringify(thing[i]);
+				return `[${str}]`;
+			}
 
 			case 'Set':
 				return `new Set([${Array.from(thing, stringify).join(',')}])`;
@@ -509,16 +536,6 @@ export function uneval(value, replacer) {
 			case 'Temporal.PlainYearMonth':
 			case 'Temporal.ZonedDateTime':
 				return `${type}.from(${stringify_string(thing.toString())})`;
-
-			default:
-				const keys = Object.keys(thing);
-				const obj = keys.map((key) => `${safe_key(key)}:${stringify(thing[key])}`).join(',');
-				const proto = Object.getPrototypeOf(thing);
-				if (proto === null) {
-					return keys.length > 0 ? `{${obj},__proto__:null}` : `{__proto__:null}`;
-				}
-
-				return `{${obj}}`;
 		}
 	}
 
@@ -583,6 +600,19 @@ function safe_prop(key) {
 		: `[${escape_unsafe_chars(JSON.stringify(key))}]`;
 }
 
+/**
+ * whether the value is a number, boolean or short string, which is never hoisted into a variable
+ * @param {any} thing
+ */
+function is_simple(thing) {
+	const type = typeof thing;
+	return (
+		type === 'number' ||
+		type === 'boolean' ||
+		(type === 'string' && thing.length < MIN_STRING_LENGTH)
+	);
+}
+
 /** @param {any} thing */
 function stringify_primitive(thing) {
 	const type = typeof thing;
@@ -590,7 +620,7 @@ function stringify_primitive(thing) {
 	if (thing === void 0) return 'void 0';
 	if (thing === 0 && 1 / thing < 0) return '-0';
 	const str = String(thing);
-	if (type === 'number') return str.replace(/^(-)?0\./, '$1.');
+	if (type === 'number') return thing > -1 && thing < 1 ? str.replace('0.', '.') : str;
 	if (type === 'bigint') return thing + 'n';
 	return str;
 }
