@@ -5,6 +5,9 @@ import {
 	digits,
 	escape_json,
 	format_path,
+	get_type,
+	is_buffer,
+	is_plain_object,
 	stringify_string
 } from './utils.js';
 import { DOLLAR, MIN_SHARED_STRING, TEMPORAL_TYPES, VIEW_TYPES } from './constants.js';
@@ -141,14 +144,16 @@ function writer(value, reducers, options, async, flat = false) {
 	// with the default operations the value can be read directly
 	const fast = !options?.operations;
 
-	/** @type {Array<{ tag: string, fn: (value: any) => any }>} */
-	const custom = Object.entries(reducers ?? {}).map(([key, fn]) => ({ tag: `$:${key}`, fn }));
+	/** @type {Array<{ tag: string, fn: (value: any) => any }> | null} */
+	const custom = reducers
+		? Object.entries(reducers).map(([key, fn]) => ({ tag: `$:${key}`, fn }))
+		: null;
 
 	/** @type {Map<any, number>} */
 	const seen = new Map();
 
-	/** @type {Map<string, number>} */
-	const seen_strings = new Map();
+	/** @type {Map<string, number> | undefined} */
+	let seen_strings;
 
 	// the values on the way to the one being written, when `allowReferences` is `false`
 	/** @type {any[]} */
@@ -268,9 +273,9 @@ function writer(value, reducers, options, async, flat = false) {
 
 		// this only runs once the writer has failed, and nothing it has written
 		// will be used, so its state can be cleared for a fresh walk
-		target = ops.identify(promise_values[id]);
+		target = fast ? promise_values[id] : ops.identify(promise_values[id]);
 		seen.clear();
-		seen_strings.clear();
+		seen_strings?.clear();
 		stack.length = 0;
 
 		try {
@@ -377,8 +382,12 @@ function writer(value, reducers, options, async, flat = false) {
 	/** @param {string} s */
 	function string(s) {
 		if (references && s.length >= MIN_SHARED_STRING) {
-			const n = seen_strings.get(s);
-			if (n !== undefined) return '$R' + n;
+			if (seen_strings === undefined) {
+				seen_strings = new Map();
+			} else {
+				const n = seen_strings.get(s);
+				if (n !== undefined) return '$R' + n;
+			}
 			seen_strings.set(s, count++);
 		}
 
@@ -400,6 +409,14 @@ function writer(value, reducers, options, async, flat = false) {
 	}
 
 	/**
+	 * @param {number} n
+	 * @returns {string}
+	 */
+	function special_number(n) {
+		return n !== n ? '$N' : n === Infinity ? '$I' : n === -Infinity ? '$i' : '$z';
+	}
+
+	/**
 	 * An array whose values need no change is used as it is
 	 * @param {any[]} thing
 	 * @returns {any}
@@ -410,10 +427,33 @@ function writer(value, reducers, options, async, flat = false) {
 
 		for (let i = 0; i < length; i += 1) {
 			const child = thing[i];
+			const type = typeof child;
 
-			if (child === undefined && !Object.hasOwn(thing, i)) error(SPARSE, thing);
+			/** @type {any} */
+			let replaced;
 
-			const replaced = at(i, child);
+			if (type === 'string') {
+				replaced = string(child);
+			} else if (type === 'number') {
+				if (
+					child === child &&
+					child !== Infinity &&
+					child !== -Infinity &&
+					(child !== 0 || 1 / child > 0)
+				) {
+					if (out !== thing) out.push(child);
+					continue;
+				}
+				replaced = special_number(child);
+			} else if (type === 'boolean' || child === null) {
+				if (out !== thing) out.push(child);
+				continue;
+			} else if (type === 'undefined') {
+				if (!Object.hasOwn(thing, i)) error(SPARSE, thing);
+				replaced = '$u';
+			} else {
+				replaced = at(i, child);
+			}
 
 			if (out !== thing) {
 				out.push(replaced);
@@ -459,7 +499,30 @@ function writer(value, reducers, options, async, flat = false) {
 			if (key === '__proto__') error(PROTO, thing);
 
 			const child = thing[key];
-			const replaced = at(key, child);
+			const type = typeof child;
+
+			/** @type {any} */
+			let replaced;
+
+			if (type === 'string') {
+				replaced = string(child);
+			} else if (type === 'number') {
+				if (
+					child === child &&
+					child !== Infinity &&
+					child !== -Infinity &&
+					(child !== 0 || 1 / child > 0)
+				) {
+					continue;
+				}
+				replaced = special_number(child);
+			} else if (type === 'boolean' || child === null) {
+				continue;
+			} else if (type === 'undefined') {
+				replaced = '$u';
+			} else {
+				replaced = at(key, child);
+			}
 
 			if (replaced !== child) {
 				if (out === thing) out = { ...thing };
@@ -512,6 +575,7 @@ function writer(value, reducers, options, async, flat = false) {
 			if (type === 'string') return string(thing);
 			if (type === 'boolean') return thing;
 			if (thing === null) return null;
+			if (type === 'bigint') return '$n' + thing;
 		} else {
 			type = ops.typeOf(thing);
 		}
@@ -540,7 +604,7 @@ function writer(value, reducers, options, async, flat = false) {
 		let id;
 
 		if (reducible) {
-			id = ops.identify(thing);
+			id = fast ? thing : ops.identify(thing);
 
 			if (references) {
 				const n = seen.get(id);
@@ -551,17 +615,19 @@ function writer(value, reducers, options, async, flat = false) {
 				}
 			}
 
-			for (let i = 0; i < custom.length; i += 1) {
-				const payload = custom[i].fn(thing);
+			if (custom !== null) {
+				for (let i = 0; i < custom.length; i += 1) {
+					const payload = custom[i].fn(thing);
 
-				if (payload) {
-					if (references) seen.set(id, count++);
-					else stack.push(id);
+					if (payload) {
+						if (references) seen.set(id, count++);
+						else stack.push(id);
 
-					const written = w(payload);
-					if (!references) stack.pop();
+						const written = w(payload);
+						if (!references) stack.pop();
 
-					return [custom[i].tag, written];
+						return [custom[i].tag, written];
+					}
 				}
 			}
 		}
@@ -580,7 +646,7 @@ function writer(value, reducers, options, async, flat = false) {
 			return null;
 		}
 
-		if (ops.isThenable(thing)) {
+		if (fast ? typeof thing.then === 'function' : ops.isThenable(thing)) {
 			if (!async) error(THENABLE, thing);
 			return promise(thing, id);
 		}
@@ -596,28 +662,28 @@ function writer(value, reducers, options, async, flat = false) {
 		} else if (fast && Object.getPrototypeOf(thing) === Object.prototype) {
 			out = plain_object(thing);
 		} else {
-			const tag = ops.tagOf(thing);
+			const tag = fast ? get_type(thing) : ops.tagOf(thing);
 
 			switch (tag) {
 				case 'Number':
 				case 'String':
 				case 'Boolean':
 				case 'BigInt':
-					out = ['$#Object', w(ops.unbox(thing))];
+					out = ['$#Object', w(fast ? thing.valueOf() : ops.unbox(thing))];
 					break;
 
 				case 'Date': {
-					const time = ops.timeOf(thing);
+					const time = fast ? thing.getTime() : ops.timeOf(thing);
 					out = time === time ? '$D' + time : '$D';
 					break;
 				}
 
 				case 'URL':
-					out = '$U' + ops.toStringValue(thing);
+					out = '$U' + (fast ? thing.toString() : ops.toStringValue(thing));
 					break;
 
 				case 'URLSearchParams':
-					out = '$Q' + ops.toStringValue(thing);
+					out = '$Q' + (fast ? thing.toString() : ops.toStringValue(thing));
 					break;
 
 				// `error` throws, so this doesn't fall through
@@ -631,7 +697,7 @@ function writer(value, reducers, options, async, flat = false) {
 				case 'Set': {
 					// a Set is its tag and one payload: an array of its values
 					const values = [];
-					for (const value of ops.valuesOf(thing)) values.push(w(value));
+					for (const value of fast ? thing : ops.valuesOf(thing)) values.push(w(value));
 
 					out = ['$#Set', values];
 					break;
@@ -641,7 +707,7 @@ function writer(value, reducers, options, async, flat = false) {
 					// the payload is [key, value, key, value, ...]
 					const entries = [];
 
-					for (const [key, value] of ops.entriesOf(thing)) {
+					for (const [key, value] of fast ? thing : ops.entriesOf(thing)) {
 						try {
 							entries.push(w(key), w(value));
 						} catch (e) {
@@ -654,24 +720,37 @@ function writer(value, reducers, options, async, flat = false) {
 					break;
 				}
 
-				case 'ArrayBuffer':
+				case 'ArrayBuffer': {
 					// `flatten` has no text to splice into, so it is given the base64 text
-					out = flat
-						? '$B' + encode64(ops.toArrayBuffer(thing))
-						: '$B-' + (base64.push('$B' + encode64(ops.toArrayBuffer(thing))) - 1);
+					const encoded = '$B' + encode64(fast ? thing : ops.toArrayBuffer(thing));
+					out = flat ? encoded : '$B-' + (base64.push(encoded) - 1);
 					break;
+				}
 
 				default: {
 					if (VIEW_TYPES.has(tag)) {
-						const info = ops.viewInfo(thing);
+						if (fast) {
+							const view = is_buffer(thing) ? new Uint8Array(thing) : thing;
+							const buffer = view.buffer;
 
-						if (info.byteLength === info.bufferByteLength) {
-							out = ['$#' + tag, w(info.buffer)];
+							if (view.byteLength === buffer.byteLength) {
+								out = ['$#' + tag, w(buffer)];
+							} else {
+								const byteOffset = view.byteOffset;
+								const length = tag === 'DataView' ? view.byteLength : view.length;
+								out = ['$#' + tag, [w(buffer), byteOffset, length]];
+							}
 						} else {
-							// a view of part of its buffer has [buffer, byteOffset, length] as
-							// its payload
-							const length = tag === 'DataView' ? info.byteLength : info.length;
-							out = ['$#' + tag, [w(info.buffer), info.byteOffset, length]];
+							const info = ops.viewInfo(thing);
+
+							if (info.byteLength === info.bufferByteLength) {
+								out = ['$#' + tag, w(info.buffer)];
+							} else {
+								// a view of part of its buffer has [buffer, byteOffset, length] as
+								// its payload
+								const length = tag === 'DataView' ? info.byteLength : info.length;
+								out = ['$#' + tag, [w(info.buffer), info.byteOffset, length]];
+							}
 						}
 
 						break;
@@ -680,17 +759,26 @@ function writer(value, reducers, options, async, flat = false) {
 					const temporal = TEMPORAL_TYPES.indexOf(tag);
 
 					if (temporal !== -1) {
-						out = '$T' + temporal + ops.toStringValue(thing);
+						out = '$T' + temporal + (fast ? thing.toString() : ops.toStringValue(thing));
 						break;
 					}
 
-					const shape = ops.shapeOf(thing);
+					if (fast) {
+						if (!is_plain_object(thing)) error(`Cannot stringify arbitrary non-POJOs`, thing);
 
-					if (shape.kind === 'not-plain') error(`Cannot stringify arbitrary non-POJOs`, thing);
+						const is_null_proto = Object.getPrototypeOf(thing) === null;
+						out = plain_object(thing);
 
-					out = object(thing, shape.keys);
+						if (is_null_proto) out = ['$#null', out];
+					} else {
+						const shape = ops.shapeOf(thing);
 
-					if (shape.kind === 'null-proto') out = ['$#null', out];
+						if (shape.kind === 'not-plain') error(`Cannot stringify arbitrary non-POJOs`, thing);
+
+						out = object(thing, shape.keys);
+
+						if (shape.kind === 'null-proto') out = ['$#null', out];
+					}
 				}
 			}
 		}
