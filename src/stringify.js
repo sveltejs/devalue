@@ -383,6 +383,7 @@ function create_stream(value, reducers, options, flat) {
 function create_stream_writer(reducers, options, flat) {
 	const references = options?.allowReferences ?? true;
 	const transform_error = options?.transformError;
+	const ops = merge_operations(defaults, options?.operations);
 
 	/** @type {StreamStage} */
 	const stage = {
@@ -548,10 +549,15 @@ function create_stream_writer(reducers, options, flat) {
 		try {
 			reason = transform_error?.(value);
 
-			if (typeof reason?.then === 'function') {
-				subscribe_reason(delivery, Promise.resolve(reason), number);
-				return;
-			}
+			// a reason can come from another realm, so only ops may look inside it
+			const promise =
+				reason instanceof Promise
+					? reason
+					: ops.typeOf(reason) === 'object' && ops.isThenable(reason)
+						? ops.toPromise(reason)
+						: null;
+
+			if (promise !== null) return subscribe_reason(delivery, promise, number);
 		} catch {
 			reason = undefined;
 		}

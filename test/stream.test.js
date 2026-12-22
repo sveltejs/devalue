@@ -961,6 +961,22 @@ describe('Writer and Reader', () => {
 		}
 	});
 
+	test('what transformError returns is only inspected through operations', async () => {
+		const context = vm.createContext({ touched: 0 });
+		const reason = vm.runInContext('({ get then() { touched += 1; } })', context);
+		const writer = new Writer(undefined, {
+			transformError: () => reason,
+			operations: {
+				isThenable: (value) => value instanceof Promise,
+				shapeOf: () => ({ kind: 'plain', keys: [] })
+			}
+		});
+		writer.write(Promise.reject(1));
+		await writer.settled();
+		expect(writer.end().chunk).toBe('[0,0,"$P1",-1,{},"$."]');
+		expect(context.touched).toBe(0);
+	});
+
 	test('two-stage revivers work across chunks', async () => {
 		class Node {
 			/** @param {string} name */
