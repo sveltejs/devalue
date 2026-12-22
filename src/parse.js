@@ -90,6 +90,7 @@ export class Reader {
 	#pending = 0;
 	#max_promise = 0;
 	#ended = false;
+	#reading = false;
 
 	/**
 	 * @param {Record<string, Reviver>} [revivers]
@@ -148,15 +149,27 @@ export class Reader {
 	 * array. Applies every root and settlement in order synchronously, calling
 	 * `receive` for each root, and returns the last root read (or `undefined`
 	 * if the chunk had only settlements).
+	 *
+	 * An invalid chunk throws and ends the stream. If `receive` throws, the rest
+	 * of the chunk is still applied and the stream stays open, and then the first
+	 * such error is thrown.
 	 * @param {string | unknown[]} chunk
 	 * @returns {unknown}
 	 */
 	read(chunk) {
 		if (this.#ended) throw new Error('Stream has ended');
 
+		// a nested read would number values in the wrong order
+		if (this.#reading) throw new Error('Cannot read a chunk while another is being read');
+
 		const from_text = typeof chunk === 'string';
 		/** @type {any} */
 		let root;
+
+		/** @type {{ error: unknown } | null} */
+		let failure = null;
+
+		this.#reading = true;
 
 		try {
 			const data = from_text ? JSON.parse(chunk) : chunk;
@@ -185,7 +198,12 @@ export class Reader {
 
 				if (id === 0) {
 					root = build(data[i + 1]);
-					this.#receive?.(root);
+
+					try {
+						this.#receive?.(root);
+					} catch (error) {
+						failure ??= { error };
+					}
 				} else if (id < 0) {
 					const pid = -id;
 					const entry = this.#promises.get(pid);
@@ -220,15 +238,19 @@ export class Reader {
 			if (!this.#ended && has_end) {
 				if (end_marker === '$.') {
 					if (this.#pending > 0) invalid();
-					this.#finish(false, undefined, true);
+					this.#finish(false);
 				} else {
-					this.#finish(true, undefined, true);
+					this.#finish(true);
 				}
 			}
 		} catch (error) {
-			this.#finish(true, undefined, false);
+			this.#finish(true);
 			throw error;
+		} finally {
+			this.#reading = false;
 		}
+
+		if (failure !== null) throw failure.error;
 
 		return root;
 	}
@@ -239,16 +261,14 @@ export class Reader {
 	 * @param {unknown} [reason]
 	 */
 	end(reason) {
-		if (this.#ended) return;
-		this.#finish(true, reason, true);
+		this.#finish(true, reason);
 	}
 
 	/**
 	 * @param {boolean} abort
-	 * @param {unknown} reason
-	 * @param {boolean} notify
+	 * @param {unknown} [reason]
 	 */
-	#finish(abort, reason, notify) {
+	#finish(abort, reason) {
 		if (this.#ended) return;
 		this.#ended = true;
 
@@ -269,7 +289,7 @@ export class Reader {
 		const done = this.#done;
 		this.#receive = undefined;
 		this.#done = undefined;
-		if (notify) done?.();
+		done?.();
 	}
 }
 

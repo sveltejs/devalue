@@ -1,3 +1,4 @@
+/** @import { StreamOptions } from '../src/types.js' */
 import vm from 'node:vm';
 import { describe, expect, test } from 'vitest';
 import {
@@ -519,7 +520,7 @@ describe('Writer and Reader', () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0].promise).toBe(bad_promise);
 		expect(errors[0].error).toBeInstanceOf(DevalueError);
-		expect(/** @type {DevalueError} */ (errors[0].error).path).toBe('.fn');
+		expect(/** @type {DevalueError} */ (errors[0].error).path).toBe('.bad.fn');
 
 		const reader = new Reader();
 		const out = /** @type {any} */ (reader.read(c1));
@@ -778,6 +779,185 @@ describe('Writer and Reader', () => {
 			expect(unhandled).toEqual([]);
 		} finally {
 			process.off('unhandledRejection', on_unhandled);
+		}
+	});
+
+	test('onError is given every serialization error, however the stream is written and ended', async () => {
+		for (const create of [stringifyStream, flattenStream]) {
+			/** @type {Array<[any, Promise<unknown>]>} */
+			const seen = [];
+			/** @type {StreamOptions} */
+			const options = {
+				transformError: () => () => {},
+				onError: (error, promise) => seen.push([error, promise])
+			};
+
+			const value = {
+				a: Promise.resolve({ fn() {} }),
+				b: Promise.reject(1),
+				c: Promise.resolve(1)
+			};
+			for await (const _ of create(value, undefined, options).tail);
+			expect(seen.map(([error, promise]) => [error.path, promise])).toEqual([
+				['.a.fn', value.a],
+				['.b', value.b]
+			]);
+
+			seen.length = 0;
+			const controller = new AbortController();
+			const { tail } = create(
+				{ a: Promise.resolve(() => {}), never: new Promise(() => {}) },
+				undefined,
+				{
+					...options,
+					signal: controller.signal
+				}
+			);
+			await new Promise((f) => setTimeout(f));
+			controller.abort();
+			for await (const _ of tail);
+			expect(seen.map(([error]) => error.path)).toEqual(['.a']);
+		}
+	});
+
+	test('done is called once when a chunk is invalid', () => {
+		let calls = 0;
+		const reader = new Reader(undefined, { done: () => (calls += 1) });
+		reader.read('[0,0,{}]');
+		expect(() => reader.read('[9]')).toThrow('Invalid input');
+		reader.end();
+		expect(calls).toBe(1);
+	});
+
+	test('an error in receive is thrown after the chunk is applied, and the stream stays open', async () => {
+		/** @type {any[]} */
+		const roots = [];
+		const reader = new Reader(undefined, {
+			receive: (root) => {
+				roots.push(root);
+				if (root.fail) throw new Error(root.fail);
+			}
+		});
+		reader.read('[0,0,{"a":"$P1","b":"$P2"}]');
+		expect(() => reader.read('[1,0,{"fail":"one"},0,{"fail":"two"},1,"$R1"]')).toThrow('one');
+		expect(await roots[0].a).toBe(roots[1]);
+		expect(reader.done).toBe(false);
+
+		expect(() => reader.read('[3,0,{"fail":"three"},2,"$R2","$."]')).toThrow('three');
+		expect(await roots[0].b).toBe(roots[2]);
+		expect(reader.done).toBe(true);
+	});
+
+	test('an invalid chunk wins over an error in receive', () => {
+		const reader = new Reader(undefined, {
+			receive: () => {
+				throw new Error('receive');
+			}
+		});
+		expect(() => reader.read('[0,0,{},9,1]')).toThrow('Invalid input');
+		expect(reader.done).toBe(true);
+	});
+
+	test('a write or flush from a reducer throws, and leaves the writer as it was', () => {
+		for (const method of /** @type {const} */ (['write', 'flush'])) {
+			const shared = { shared: true };
+			/** @type {Writer} */
+			const writer = new Writer({
+				Tag: (value) => {
+					if (value?.tag) writer[method](shared);
+				}
+			});
+			writer.write(shared);
+			expect(() => writer.write([shared, { tag: true }])).toThrow('Cannot write or flush');
+			writer.write([shared]);
+			expect(writer.end().chunk).toBe('[0,0,{"shared":true},0,["$R0"],"$."]');
+		}
+	});
+
+	test('a read from receive throws, and the rest of the chunk is still read', () => {
+		/** @type {any[]} */
+		const roots = [];
+		/** @type {Reader} */
+		const reader = new Reader(undefined, {
+			receive: (root) => {
+				roots.push(root);
+				if (root.first) reader.read('[1,0,{}]');
+			}
+		});
+		expect(() => reader.read('[0,0,{"first":true},0,{},0,"$R1"]')).toThrow('Cannot read a chunk');
+		expect(roots).toHaveLength(3);
+		expect(roots[2]).toBe(roots[1]);
+	});
+
+	test('a reducer can end the stream while a result is being written', async () => {
+		/** @type {Writer} */
+		const writer = new Writer({
+			Tag: (value) => {
+				if (value?.tag) writer.end();
+			}
+		});
+		writer.write([Promise.resolve({ tag: true })]);
+		await writer.settled();
+		expect(writer.done).toBe(true);
+		expect(writer.pending).toBe(0);
+	});
+
+	test('error paths run from the root through every promise, without disturbing the stream', async () => {
+		for (const allowReferences of [true, false]) {
+			const shared = { id: 1 };
+			const make = () => ({
+				list: [
+					0,
+					Promise.resolve(new Map([['key', Promise.resolve({ shared, deep: [() => {}] })]]))
+				]
+			});
+
+			const expected = await stringifyAsync(make(), undefined, { allowReferences }).catch((e) => e);
+			expect(expected.path).toBe('.list[1].get("key").deep[0]');
+
+			const writer = new Writer(undefined, { allowReferences });
+			writer.write({ shared });
+			const value = make();
+			writer.write(value);
+			const head = writer.flush().chunk;
+			await writer.settled();
+			const { chunk, errors } = writer.flush();
+			expect(errors).toHaveLength(1);
+			expect(/** @type {any} */ (errors[0].error).path).toBe(expected.path);
+			expect(/** @type {any} */ (errors[0].error).root).toBe(value);
+			writer.write({ shared });
+
+			/** @type {any[]} */
+			const roots = [];
+			const reader = new Reader(undefined, { allowReferences, receive: (v) => roots.push(v) });
+			for (const c of [head, chunk, writer.end().chunk]) reader.read(c);
+			expect(roots[2]).toEqual({ shared });
+			expect(roots[2].shared === roots[0].shared).toBe(allowReferences);
+		}
+	});
+
+	test('an error path leaves out a promise that is no longer where it was found', async () => {
+		const writer = new Writer();
+		/** @type {any} */
+		const value = { a: Promise.resolve({ fn() {} }) };
+		writer.write(value);
+		delete value.a;
+		await writer.settled();
+		expect(/** @type {any} */ (writer.end().errors[0].error).path).toBe('.fn');
+	});
+
+	test('transformError can return any thenable', async () => {
+		const reasons = [
+			[vm.runInNewContext('Promise.resolve({ from: "vm" })'), '{"from":"vm"}'],
+			[{ then: (/** @type {any} */ f) => f({ from: 'then' }) }, '{"from":"then"}'],
+			[{ then: (/** @type {any} */ _, /** @type {any} */ r) => r('no') }, '"$E"']
+		];
+
+		for (const [reason, expected] of reasons) {
+			const writer = new Writer(undefined, { transformError: () => reason });
+			writer.write(Promise.reject(1));
+			await writer.settled();
+			expect(writer.end().chunk).toBe(`[0,0,"$P1",-1,${expected},"$."]`);
 		}
 	});
 

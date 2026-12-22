@@ -525,14 +525,16 @@ export interface ParseOptions {
 /** Options for `Reader`. */
 export interface ReaderOptions extends ParseOptions {
 	/**
-	 * Called synchronously for each new root in a chunk (`id === 0`), in order,
-	 * before any `.then()` continuation for promises settled in the same chunk runs.
+	 * Called synchronously for each new root in a chunk, in order, before any
+	 * `.then()` continuation for promises settled in the same chunk runs. If it
+	 * throws, the rest of the chunk is still applied and the stream stays open,
+	 * and then `read` throws the error. It can't call `read` itself.
 	 */
 	receive?: (value: any) => void;
 
 	/**
-	 * Called once the stream has ended, either via `"$."` / `"$!"` in a chunk
-	 * or via `reader.end()`.
+	 * Called once, when the stream ends: normally, because it was aborted, because
+	 * a chunk was invalid, or because of `reader.end()`.
 	 */
 	done?: () => void;
 }
@@ -541,7 +543,7 @@ export interface ReaderOptions extends ParseOptions {
 export interface WriterOptions extends StringifyOptions {
 	/**
 	 * Turns a rejected promise's reason into the value to send to the reader.
-	 * May return a promise. Returning `undefined`, throwing, or returning an
+	 * May return a promise, or any thenable. Returning `undefined`, throwing, or returning an
 	 * unserializable value sends the generic `"$E"` rejection instead.
 	 * Without this option, rejected promises always send `"$E"`.
 	 */
@@ -556,6 +558,13 @@ export interface StreamOptions extends WriterOptions {
 	 * tail yields a final abort chunk (`"$!"`) and finishes.
 	 */
 	signal?: AbortSignal;
+
+	/**
+	 * Called with each error that kept what a promise resolved to, or what
+	 * `transformError` returned, from being serialized. The promise rejects on the
+	 * reader with a generic error, so this is the only way to find out why.
+	 */
+	onError?: (error: unknown, promise: Promise<unknown>) => void;
 }
 
 /** A promise whose resolved value or transformed error could not be serialized. */

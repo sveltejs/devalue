@@ -128,11 +128,12 @@ for await (const chunk of tail) {
 await data.slow; // { ... }
 ```
 
-Each chunk is a single line of JSON, so sending each chunk followed by a newline gives NDJSON framing directly. `flattenStream` does the same thing with JSON-ready arrays instead of strings, and `reader.read(chunk)` accepts either a JSON string or an already-parsed array.
+Each chunk is a single line of JSON, so sending each chunk followed by a newline gives NDJSON framing directly. `flattenStream` does the same thing with JSON-ready arrays instead of strings, and `reader.read(chunk)` accepts either a JSON string or an already-parsed array. As with [`flatten`](#flatten-and-unflatten), those arrays aren't copies: they share the parts of your value that need no change, so don't change it, or what its promises resolve to, until the chunk they are in has been serialized.
 
 Options for `stringifyStream` and `flattenStream`:
 
-- `transformError`: turns a rejected promise's reason into the value to send (may return a promise). Without it, or if it throws, returns `undefined`, or returns something unserializable, the promise rejects on the reader with a generic `Error`.
+- `transformError`: turns a rejected promise's reason into the value to send (may return a promise). It isn't called for values that can't be serialized, see `onError`. Without it, or if it throws, returns `undefined`, or returns something unserializable, the promise rejects on the reader with a generic `Error`.
+- `onError`: called with `(error, promise)` when what a promise resolved to, or what `transformError` returned, can't be serialized. That promise rejects on the reader with a generic `Error`, so this is the only way to find out why. The error's `path` runs from the root through every promise on the way.
 - `signal`: an `AbortSignal` that stops the stream. If already aborted (or aborted while walking the head), the call throws `signal.reason`; otherwise `tail` yields a final abort chunk that rejects any remaining promises on the reader.
 - `allowReferences`: set to `false` for untrusted streams (for example, client to server). The reader keeps no reference table and drops each promise as soon as it settles.
 
@@ -148,9 +149,9 @@ writer.write(secondRoot); // can reference objects from earlier roots
 const final = writer.end(); // final chunk with any remaining entries and end marker
 ```
 
-`writer.write(value)` serializes synchronously and rolls back cleanly if `value` throws a `DevalueError`, so the stream can keep going. Serialization failures in settled promises or transformed errors are reported in `flush().errors` / `end().errors` and reject that promise on the reader with a generic `Error` (without calling `transformError`).
+`writer.write(value)` serializes synchronously and rolls back cleanly if `value` throws a `DevalueError`, so the stream can keep going. A reducer can't call `write` or `flush` itself. Serialization failures in settled promises or transformed errors are reported in `flush().errors` / `end().errors` and reject that promise on the reader with a generic `Error` (without calling `transformError`).
 
-On the reading side, `new devalue.Reader(revivers, { allowReferences, operations, receive, done })` calls `receive(root)` synchronously for each root in a chunk before any promise continuation runs, and calls `done()` when the stream ends. Calling `reader.end(reason?)` ends the stream locally, rejecting any pending promises and freeing internal tables.
+On the reading side, `new devalue.Reader(revivers, { allowReferences, operations, receive, done })` calls `receive(root)` synchronously for each root in a chunk before any promise continuation runs, and calls `done()` once when the stream ends, for whatever reason. An invalid chunk makes `read` throw and ends the stream. If `receive` throws, the rest of the chunk is still applied and the stream stays open, and then `read` throws that error. `receive` can't call `read` itself. Calling `reader.end(reason?)` ends the stream locally, rejecting any pending promises and freeing internal tables.
 
 ### `flatten` and `unflatten`
 
