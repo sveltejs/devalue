@@ -1,6 +1,8 @@
 /** @import { DefaultParseOperations, DefaultStringifyOperations } from './types.js' */
 import { get_type, is_buffer, is_plain_object } from './utils.js';
 
+function noop() {}
+
 /**
  * Merges caller-provided operation overrides over the defaults. Iterating the
  * default keys (rather than the override's own keys) means nullish members
@@ -179,10 +181,15 @@ const parse_operations = {
 			reject = fail;
 		});
 
+		// a rejection nobody awaits must not become an unhandled rejection
+		promise.then(undefined, noop);
+
 		return { promise, resolve, reject };
 	},
 
 	isThenable: (value) => typeof value.then === 'function',
+
+	createError: (message) => new Error(message),
 
 	createSet: () => new Set(),
 
