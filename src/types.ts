@@ -543,7 +543,8 @@ export interface ReaderOptions extends ParseOptions {
 export interface WriterOptions extends StringifyOptions {
 	/**
 	 * Turns a rejected promise's reason into the value to send to the reader.
-	 * May return a promise, or any thenable. Returning `undefined`, throwing, or returning an
+	 * May return a promise, or any thenable, which is recognized through the
+	 * `isThenable` and `toPromise` operations like any other. Returning `undefined`, throwing, or returning an
 	 * unserializable value sends the generic `"$E"` rejection instead.
 	 * Without this option, rejected promises always send `"$E"`.
 	 */

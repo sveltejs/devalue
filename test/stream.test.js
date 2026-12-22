@@ -962,19 +962,27 @@ describe('Writer and Reader', () => {
 	});
 
 	test('what transformError returns is only inspected through operations', async () => {
-		const context = vm.createContext({ touched: 0 });
-		const reason = vm.runInContext('({ get then() { touched += 1; } })', context);
+		const touched = /** @type {string[]} */ ([]);
+		const trap =
+			(/** @type {any} */ _, /** @type {string} */ name) =>
+			(/** @type {any[]} */ ...args) => {
+				touched.push(name);
+				return /** @type {any} */ (Reflect)[name](...args);
+			};
+		const reason = new Proxy({}, new Proxy({}, { get: trap }));
+		const promise = Promise.reject(1);
 		const writer = new Writer(undefined, {
 			transformError: () => reason,
 			operations: {
-				isThenable: (value) => value instanceof Promise,
+				isThenable: (value) => value === promise,
+				tagOf: () => 'Object',
 				shapeOf: () => ({ kind: 'plain', keys: [] })
 			}
 		});
-		writer.write(Promise.reject(1));
+		writer.write(promise);
 		await writer.settled();
 		expect(writer.end().chunk).toBe('[0,0,"$P1",-1,{},"$."]');
-		expect(context.touched).toBe(0);
+		expect(touched).toEqual([]);
 	});
 
 	test('two-stage revivers work across chunks', async () => {

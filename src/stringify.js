@@ -549,15 +549,11 @@ function create_stream_writer(reducers, options, flat) {
 		try {
 			reason = transform_error?.(value);
 
-			// a reason can come from another realm, so only ops may look inside it
-			const promise =
-				reason instanceof Promise
-					? reason
-					: ops.typeOf(reason) === 'object' && ops.isThenable(reason)
-						? ops.toPromise(reason)
-						: null;
-
-			if (promise !== null) return subscribe_reason(delivery, promise, number);
+			// a reason can come from another realm, so only ops may inspect it
+			if (ops.typeOf(reason) === 'object' && ops.isThenable(reason)) {
+				subscribe_reason(delivery, ops.toPromise(reason), number);
+				return;
+			}
 		} catch {
 			reason = undefined;
 		}
