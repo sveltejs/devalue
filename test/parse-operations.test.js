@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import * as vm from 'vm';
 import { describe, test, expect } from 'vitest';
 import {
+	flatten,
 	stringify,
+	stringifyAsync,
 	parse,
 	unflatten,
 	defaultParseOperations,
 	defaultStringifyOperations
 } from '../src/index.js';
+import { through_operations } from './through-operations.js';
 
 globalThis.Temporal ??= (await import('@js-temporal/polyfill')).Temporal;
 
@@ -375,6 +378,116 @@ describe.each([parse, unflatten].map((fn) => ({ fn })))(
 			);
 
 			expect(result).toStrictEqual({ tag: 'Uint8Array', byteOffset: 2, length: 4 });
+		});
+
+		test('round-trips full-buffer views over a custom-reduced SharedArrayBuffer', async () => {
+			const sab = new SharedArrayBuffer(4);
+			new Uint8Array(sab).set([10, 20, 30, 40]);
+
+			const reducers = {
+				SAB: (value) => value instanceof SharedArrayBuffer && Array.from(new Uint8Array(value))
+			};
+			const revivers = {
+				SAB: (bytes) => {
+					const buffer = new SharedArrayBuffer(bytes.length);
+					new Uint8Array(buffer).set(bytes);
+					return buffer;
+				}
+			};
+
+			const serialized = stringify(new Uint8Array(sab), reducers);
+			expect(serialized).toBe('["$#Uint8Array",["$:SAB",[10,20,30,40]]]');
+
+			const read = (input, options) =>
+				fn === parse
+					? parse(input, revivers, options)
+					: unflatten(JSON.parse(input), revivers, options);
+
+			for (const [stringifyOptions, parseOptions] of [
+				[undefined, undefined],
+				[{ allowReferences: false }, { allowReferences: false }],
+				[undefined, through_operations]
+			]) {
+				const bytes = read(
+					stringify(new Uint8Array(sab), reducers, stringifyOptions),
+					parseOptions
+				);
+				expect(bytes).toBeInstanceOf(Uint8Array);
+				expect(bytes.buffer).toBeInstanceOf(SharedArrayBuffer);
+				expect(Array.from(bytes)).toEqual([10, 20, 30, 40]);
+
+				const view = read(stringify(new DataView(sab), reducers, stringifyOptions), parseOptions);
+				expect(view).toBeInstanceOf(DataView);
+				expect(view.buffer).toBeInstanceOf(SharedArrayBuffer);
+				expect(view.byteLength).toBe(4);
+				expect(view.getUint8(3)).toBe(40);
+			}
+
+			// shared custom-reduced buffer across views and reference numbering afterwards
+			const shared = { ok: true };
+			const pair = read(
+				stringify([new Uint8Array(sab), new Uint16Array(sab), shared, shared], reducers)
+			);
+			expect(pair[0]).toBeInstanceOf(Uint8Array);
+			expect(pair[1]).toBeInstanceOf(Uint16Array);
+			expect(pair[0].buffer).toBe(pair[1].buffer);
+			expect(pair[0].buffer).toBeInstanceOf(SharedArrayBuffer);
+			expect(pair[3]).toBe(pair[2]);
+
+			// flatten -> unflatten and stringifyAsync
+			const flat = flatten(new Uint8Array(sab), reducers);
+			const fromFlat = unflatten(flat, revivers);
+			expect(fromFlat.buffer).toBeInstanceOf(SharedArrayBuffer);
+			expect(Array.from(fromFlat)).toEqual([10, 20, 30, 40]);
+
+			const asyncResult = await read(
+				await stringifyAsync(Promise.resolve(new Uint8Array(sab)), reducers)
+			);
+			expect(asyncResult.buffer).toBeInstanceOf(SharedArrayBuffer);
+			expect(Array.from(asyncResult)).toEqual([10, 20, 30, 40]);
+		});
+
+		test('round-trips full-buffer views over a custom-reduced ArrayBuffer and two-stage reviver', () => {
+			const ab = new Uint8Array([1, 2, 3, 4]).buffer;
+			const reducers = {
+				Buf: (value) => value instanceof ArrayBuffer && Array.from(new Uint8Array(value))
+			};
+			const revivers = {
+				Buf: {
+					create: () => new ArrayBuffer(4),
+					fill: (buffer, bytes) => {
+						new Uint8Array(buffer).set(bytes);
+					}
+				}
+			};
+
+			const json = stringify(new Uint8Array(ab), reducers);
+			const result = fn === parse ? parse(json, revivers) : unflatten(JSON.parse(json), revivers);
+
+			expect(result).toBeInstanceOf(Uint8Array);
+			expect(result.buffer).toBeInstanceOf(ArrayBuffer);
+			expect(Array.from(result)).toEqual([1, 2, 3, 4]);
+		});
+
+		test('validates direct custom-tagged view payloads', () => {
+			const revivers = {
+				Bad: () => 1024,
+				SAB: (bytes) => new SharedArrayBuffer(bytes.length)
+			};
+
+			expect(() => revive(['$#Uint8Array', ['$:SAB', [1, 2], 0]], revivers)).toThrow(
+				'Invalid input'
+			);
+			expect(() => revive(['$#Uint8Array', ['$:SAB']], revivers)).toThrow('Invalid input');
+			expect(() => revive(['$#Uint8Array', ['$:Unknown', [1, 2]]], revivers)).toThrow(
+				'Unknown type Unknown'
+			);
+			expect(() => revive(['$#Uint8Array', ['$:Bad', 0]], revivers)).toThrow(TypeError);
+			expect(() => revive(['$#Uint8Array', ['$:SAB', '$R0']], revivers)).toThrow(
+				'Invalid circular reference'
+			);
+			expect(() => revive(['$#Uint8Array', ['$#Map', []]], revivers)).toThrow('Invalid input');
+			expect(() => revive(['$#Uint8Array', ['$BAQID', 0]], revivers)).toThrow('Invalid input');
 		});
 	}
 );
