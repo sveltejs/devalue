@@ -462,7 +462,7 @@ export function uneval(value, replacer) {
 
 				let str = `new ${type}`;
 
-				if (!names.has(thing.buffer)) {
+				if (!names.has(thing.buffer) && !custom.has(thing.buffer)) {
 					str += `([${stringify_typed_array_elements(type, thing.buffer)}])`;
 				} else {
 					str += `(${stringify(thing.buffer)})`;
@@ -481,7 +481,7 @@ export function uneval(value, replacer) {
 			case 'DataView': {
 				let str = `new DataView`;
 
-				if (!names.has(thing.buffer)) {
+				if (!names.has(thing.buffer) && !custom.has(thing.buffer)) {
 					str += `(new Uint8Array([${new Uint8Array(thing.buffer)}]).buffer`;
 				} else {
 					str += `(${stringify(thing.buffer)}`;
