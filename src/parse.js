@@ -413,9 +413,16 @@ function revive(payload, revivers, options, copy) {
 		}
 
 		if (VIEW_TYPES.has(name)) {
-			// the buffer, or [buffer, byteOffset, length] for a view of part of it
+			// the buffer, or [buffer, byteOffset, length] for a view of part of it;
+			// a custom-reduced buffer is itself a tagged array ["$:Name", payload]
 			const raw = v[1];
-			const part = Array.isArray(raw);
+			const part =
+				Array.isArray(raw) &&
+				!(
+					typeof raw[0] === 'string' &&
+					raw[0].charCodeAt(0) === DOLLAR &&
+					raw[0].charCodeAt(1) === COLON
+				);
 
 			// `fromViewInfo` checks that the buffer really is one, since anything
 			// else could make the constructor allocate a buffer of its own
