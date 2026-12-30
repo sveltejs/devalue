@@ -23,6 +23,12 @@ const REPEATED = 'Cannot parse a repeated reference when `allowReferences` is `f
 // the slot before its payload is read, so it never leaves this there
 const PENDING = {};
 
+// the base64 `stringify` writes is always padded. `Buffer.from` would
+// silently drop characters outside the alphabet (and a dangling single
+// character), turning malformed input into a shorter buffer instead of
+// an error, where the native and legacy decoders throw
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 /** @returns {never} */
 function invalid() {
 	throw new Error('Invalid input');
@@ -224,8 +230,11 @@ function revive(payload, revivers, options, copy) {
 			}
 
 			// B
-			case 66:
-				return register(ops.fromArrayBuffer(decode64(s.slice(2))));
+			case 66: {
+				const base64 = s.slice(2);
+				if (!BASE64.test(base64)) invalid();
+				return register(ops.fromArrayBuffer(decode64(base64)));
+			}
 
 			// U
 			case 85:
