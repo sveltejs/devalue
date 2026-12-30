@@ -238,3 +238,10 @@ describe('base64 placeholders', () => {
 		assert.deepEqual(await result.d, ['$B-0', bytes(3, 3).buffer]);
 	});
 });
+
+test.each(['"$B!!!"', '"$BA"', '"$B===="', '["$#Uint8Array","$B!!!"]'])(
+	'rejects malformed base64 in %s instead of silently shortening the buffer',
+	(json) => {
+		assert.throws(() => parse(json), { name: 'Error', message: 'Invalid input' });
+	}
+);
